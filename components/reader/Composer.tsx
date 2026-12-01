@@ -7,6 +7,7 @@ import { startGloss } from "@/lib/ask";
 import { useStore } from "@/lib/store";
 import { useReader } from "./context";
 import { useI18n } from "@/lib/ui-lang";
+import { IllustrateSwitch } from "./IllustrateSwitch";
 import { WebSwitch } from "./WebSwitch";
 
 export type ComposerHandle = { focus: () => void };
@@ -27,6 +28,7 @@ export const Composer = forwardRef<ComposerHandle, { currentBlock: () => string 
   const { t } = useI18n();
   const showRail = useStore((s) => s.settings.rail);
   const [q, setQ] = useState("");
+  const [illustrate, setIllustrate] = useState(false);
   const [focused, setFocused] = useState(false);
   const dockRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -59,8 +61,9 @@ export const Composer = forwardRef<ComposerHandle, { currentBlock: () => string 
   const ask = (question: string) => {
     const text = question.trim();
     if (!text) return;
-    startGloss(ix, { at: currentBlock() ?? undefined, action: "ask", question: text });
+    startGloss(ix, { at: currentBlock() ?? undefined, action: "ask", question: text, ...(illustrate ? { illustrate: "force" as const } : {}) });
     setQ("");
+    setIllustrate(false);
     inputRef.current?.blur();
   };
 
@@ -111,9 +114,11 @@ export const Composer = forwardRef<ComposerHandle, { currentBlock: () => string 
               }}
               placeholder={t("composer.placeholder")}
               aria-label={t("composer.aria")}
+              enterKeyHint="send"
               className="h-9 min-w-0 flex-1 bg-transparent text-[14.5px] text-ink outline-none focus-visible:outline-none placeholder:text-ink-3"
             />
             {!focused && !q && <kbd className="hidden sm:inline">/</kbd>}
+            <IllustrateSwitch on={illustrate} onChange={setIllustrate} />
             <WebSwitch />
             <button
               type="submit"

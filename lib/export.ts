@@ -79,6 +79,9 @@ export function notesMarkdown(meta: NotesMeta, glosses: Gloss[], highlights: Hig
     if (g.anchor) lines.push(`> ${g.anchor.quote.replace(/\n+/g, " ")}`, "");
     for (const p of pairsOf(g)) {
       lines.push(`**${p.q}**`, "");
+      if (p.a?.images?.length) {
+        for (const img of p.a.images) lines.push(`*[Illustration: ${img.caption || img.prompt.slice(0, 80)}]*`, "");
+      }
       if (p.a?.content) lines.push(undash(p.a.content), "");
       // Web citations as Markdown footnotes, so [1] in the answer still leads somewhere.
       if (p.a?.content && p.a.sources?.length) lines.push(...p.a.sources.map((x) => `[${x.n}]: ${x.url} "${x.title.replace(/"/g, "'")}"`), "");

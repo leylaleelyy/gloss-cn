@@ -12,6 +12,7 @@ import { BookA, ChevronDown, Check, LoaderCircle, AlertCircle } from 'lucide-rea
 import { acquireVocabularyComputer } from '@/lib/vocabulary-worker';
 import { observeInlineWiseHints } from '@/lib/word-wise-layout';
 import { startGloss } from '@/lib/ask';
+import { isClickSuppressedByPencil } from '@/lib/pencil';
 import { useStore } from '@/lib/store';
 import { setWordWiseFor, useWordWise } from '@/lib/word-wise-pref';
 import { Popover, barBtn } from '@/components/ui/Popover';
@@ -88,6 +89,7 @@ export function WordWise({ root }: { root: HTMLElement | null }) {
   useEffect(() => {
     if (!root || !on) return;
     const open = (event: MouseEvent | KeyboardEvent) => {
+      if (event instanceof MouseEvent && isClickSuppressedByPencil()) return;
       const target = event.target instanceof Element ? event.target : null;
       const mark = target?.closest<HTMLElement>('[data-wise-from]');
       if (!mark || target?.closest('a')) return;

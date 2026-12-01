@@ -2,14 +2,16 @@
 
 import { Show, SignInButton } from "@/components/account/Auth";
 import { forwardRef, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ArrowUp, Check, ChevronsDownUp, Copy, CornerDownRight, RotateCcw, Square, Trash2 } from "lucide-react";
+import { ArrowUp, Check, ChevronsDownUp, Copy, CornerDownRight, ImageIcon, ImagePlus, RotateCcw, Square, Trash2 } from "lucide-react";
 import { ACTIONS } from "@/lib/actions";
 import { actionLabel, useI18n } from "@/lib/ui-lang";
-import { followUp, openKeyMenu, openRelatedGloss, retry, stopGloss } from "@/lib/ask";
+import { followUp, illustrateGloss, openKeyMenu, openRelatedGloss, retry, stopGloss } from "@/lib/ask";
 import { MODELS } from "@/lib/models";
 import { useStore, type Gloss, type Turn } from "@/lib/store";
 import { undash } from "@/lib/article";
 import { Answer, keyLine, Sources, unmark } from "./Answer";
+import { GlossImages } from "./GlossImages";
+import { IllustrateSwitch } from "./IllustrateSwitch";
 import { AnalysisContent, WordCard } from "./LearningContent";
 import { useLearning } from "@/lib/learning-store";
 import { learningSource } from "@/lib/learning-source";
@@ -81,25 +83,36 @@ export function marginStyle(top: number | undefined, fresh: boolean): CSSPropert
   };
 }
 
-function TurnBody({ t: turn }: { t: Turn }) {
+function TurnBody({ t: turn, articleId }: { t: Turn; articleId: string }) {
   const { t } = useI18n();
-  if (turn.error && !turn.content)
+  if (turn.error && !turn.content && !turn.images?.length)
     return (
       <>
         <p className="text-[13.5px] text-rubric-text">{turn.error}</p>
         {turn.needKey && <KeyButton />}
       </>
     );
-  if (turn.streaming && !turn.content)
+  if (turn.streaming && !turn.content && !turn.images?.length)
     return (
       <>
         {turn.searching && <p className="mb-2 text-[12.5px] text-ink-3">{t("gloss.searching")}</p>}
-        <Writing />
+        {turn.generatingImage ? (
+          <GlossImages articleId={articleId} generating />
+        ) : (
+          <Writing />
+        )}
       </>
     );
   return (
     <>
-      <Answer text={turn.content} streaming={turn.streaming} sources={turn.sources} />
+      <GlossImages
+        articleId={articleId}
+        images={turn.images}
+        generating={turn.generatingImage}
+        error={turn.imageError}
+        needImageModel={turn.needImageModel}
+      />
+      {turn.content ? <Answer text={turn.content} streaming={turn.streaming} sources={turn.sources} /> : turn.streaming && !turn.generatingImage ? <Writing /> : null}
       {turn.truncated && <p className="mt-2 text-[12.5px] text-rubric-text">{t("gloss.truncated")}</p>}
       {turn.error && <p className="mt-2 text-[12.5px] text-rubric-text">{turn.error}</p>}
       {!turn.streaming && turn.sources?.length ? <Sources sources={turn.sources} /> : null}
@@ -113,6 +126,7 @@ export const GlossCard = forwardRef<HTMLElement, Props>(function GlossCard({ glo
   const removeGloss = useStore((s) => s.removeGloss);
   const setUI = useStore((s) => s.setUI);
   const [draft, setDraft] = useState("");
+  const [illustrate, setIllustrate] = useState(false);
   const [copied, setCopied] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -121,7 +135,8 @@ export const GlossCard = forwardRef<HTMLElement, Props>(function GlossCard({ glo
   const meaning = first.definition;
   const definitionLines = meaning ? [...new Set((definitionDisplay === "english" ? [meaning.english] : definitionDisplay === "native" ? [meaning.native || meaning.english] : [meaning.native, meaning.english]).filter(Boolean))] : [];
   const last = gloss.turns[gloss.turns.length - 1];
-  const busy = gloss.turns.some((t) => t.streaming);
+  const busy = gloss.turns.some((t) => t.streaming || t.generatingImage);
+  const hasImages = gloss.turns.some((t) => (t.images?.length ?? 0) > 0);
   const collapsed = variant === "margin" && !active;
   const blockId = gloss.anchor?.start.b ?? gloss.at;
   const n = blockId ? ix.numbers.get(blockId) : undefined;
@@ -138,8 +153,9 @@ export const GlossCard = forwardRef<HTMLElement, Props>(function GlossCard({ glo
   const submit = () => {
     const q = draft.trim();
     if (!q || busy) return;
-    followUp(ix, gloss.id, q);
+    followUp(ix, gloss.id, q, undefined, illustrate ? "force" : undefined);
     setDraft("");
+    setIllustrate(false);
   };
 
   const copy = async () => {
@@ -189,6 +205,11 @@ export const GlossCard = forwardRef<HTMLElement, Props>(function GlossCard({ glo
               </>
             )}
           </p>
+          {hasImages && (
+            <span className="shrink-0 text-rubric-text/80" data-tip={t("gloss.hasImage")} aria-label={t("gloss.hasImage")}>
+              <ImageIcon size={12} aria-hidden />
+            </span>
+          )}
           {follow > 0 && (
             <span className="shrink-0 text-[11px] tabular-nums text-ink-4" data-tip={t(follow > 1 ? "gloss.followUpsPlural" : "gloss.followUps", { count: follow })}>
               +{follow}
@@ -269,7 +290,18 @@ export const GlossCard = forwardRef<HTMLElement, Props>(function GlossCard({ glo
       {gloss.question && <p className="mb-1.5 text-[14px] font-medium leading-snug text-ink">{gloss.question}</p>}
 
       <div className="gloss-body">
-        {first.definition && gloss.anchor ? <div className="study-inline dictionary-content"><WordCard word={first.definition} source={learningSource(ix, gloss.anchor)} surface={gloss.anchor.quote.length <= 120 ? gloss.anchor.quote : first.definition.word} /></div> : first.analysis && gloss.anchor ? <AnalysisContent analysis={first.analysis} source={learningSource(ix, gloss.anchor)} /> : <TurnBody t={first} />}
+        {first.definition && gloss.anchor ? (
+          <div className="study-inline dictionary-content">
+            <WordCard word={first.definition} source={learningSource(ix, gloss.anchor)} surface={gloss.anchor.quote.length <= 120 ? gloss.anchor.quote : first.definition.word} />
+          </div>
+        ) : first.analysis && gloss.anchor ? (
+          <>
+            <GlossImages articleId={gloss.articleId} images={first.images} generating={first.generatingImage} error={first.imageError} needImageModel={first.needImageModel} />
+            <AnalysisContent analysis={first.analysis} source={learningSource(ix, gloss.anchor)} />
+          </>
+        ) : (
+          <TurnBody t={first} articleId={gloss.articleId} />
+        )}
       </div>
 
       {gloss.turns.slice(1).map((t, i) =>
@@ -280,7 +312,7 @@ export const GlossCard = forwardRef<HTMLElement, Props>(function GlossCard({ glo
           </p>
         ) : (
           <div key={i} className="gloss-body mt-1.5">
-            <TurnBody t={t} />
+            <TurnBody t={t} articleId={gloss.articleId} />
           </div>
         )
       )}
@@ -302,6 +334,14 @@ export const GlossCard = forwardRef<HTMLElement, Props>(function GlossCard({ glo
               </IconBtn>
             ) : (
               <>
+                {!gloss.imageBlock && gloss.action !== "define" && (
+                  <IconBtn
+                    label={hasImages ? t("gloss.illustrateMore") : t("gloss.illustrate")}
+                    onClick={() => void illustrateGloss(ix, gloss.id)}
+                  >
+                    <ImagePlus size={14} />
+                  </IconBtn>
+                )}
                 <IconBtn label={t("gloss.retry")} onClick={() => retry(ix, gloss.id)}>
                   <RotateCcw size={14} />
                 </IconBtn>
@@ -340,8 +380,10 @@ export const GlossCard = forwardRef<HTMLElement, Props>(function GlossCard({ glo
               }}
               placeholder={t("gloss.followUp")}
               aria-label={t("gloss.followUpAria")}
+              enterKeyHint="send"
               className="h-9 min-w-0 flex-1 bg-transparent text-[13.5px] text-ink outline-none focus-visible:outline-none placeholder:text-ink-4"
             />
+            {!gloss.imageBlock && <IllustrateSwitch compact on={illustrate} onChange={setIllustrate} />}
             <button
               type="submit"
               disabled={!draft.trim() || busy}

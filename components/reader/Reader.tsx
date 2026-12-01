@@ -11,17 +11,19 @@ import { SAMPLE_QUESTIONS } from "@/lib/samples";
 import { fetchBrief } from "@/lib/ask";
 import { indexArticle } from "@/lib/doc";
 import { fetchText } from "@/lib/sync";
-import { flushStorePersistence, loadDoc, useGlosses, useHighlights, useStore, type Anchor } from "@/lib/store";
+import { flushStorePersistence, loadDoc, useGlosses, useHighlights, useStore, type Anchor, type Highlight } from "@/lib/store";
 import { applySettings } from "@/lib/settings";
 import { readingScrollBehavior } from "@/lib/reading-motion";
+import { isClickSuppressedByPencil, isPalmTouch } from "@/lib/pencil";
 import { Block, type Mark } from "./Block";
 import { Brief } from "./Brief";
 import { CarefulRead } from "./CarefulRead";
 import { Composer, type ComposerHandle } from "./Composer";
 import { ReaderContext, useMedia, useReader, type ReaderApi } from "./context";
 import { GlossCard } from "./GlossCard";
-import { Lens, type OpenHighlight } from "./Lens";
+import { Lens, type OpenHighlight, type PencilSelection } from "./Lens";
 import { ListenBar } from "./Listen";
+import { PencilBar, PencilStroke } from "./PencilTools";
 import { SignInNudge } from "@/components/account/SignInNudge";
 import { Margin } from "./Margin";
 import { Notebook } from "./Notebook";
@@ -131,7 +133,14 @@ function ReaderInner({ article }: { article: Article }) {
   const [current, setCurrent] = useState<string | null>(null);
   const [pastTitle, setPastTitle] = useState(false);
   const [openHl, setOpenHl] = useState<OpenHighlight | null>(null);
-  const [toast, setToast] = useState<null | { kind: "resume" | "latest"; n: number } | { kind: "hint" }>(null);
+  const [pencilSel, setPencilSel] = useState<PencilSelection | null>(null);
+  const [toast, setToast] = useState<
+    | null
+    | { kind: "resume" | "latest"; n: number }
+    | { kind: "hint" }
+    | { kind: "pencil-hl"; highlight: Highlight }
+    | { kind: "pencil-erase"; removed: Highlight[] }
+  >(null);
 
   const glosses = useGlosses(articleId);
   const highlights = useHighlights(articleId);
@@ -436,7 +445,8 @@ function ReaderInner({ article }: { article: Article }) {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), toast.kind === "hint" || toast.kind === "latest" ? 9000 : 6000);
+    const ms = toast.kind === "pencil-hl" || toast.kind === "pencil-erase" ? 4200 : toast.kind === "hint" || toast.kind === "latest" ? 9000 : 6000;
+    const t = setTimeout(() => setToast(null), ms);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -450,6 +460,7 @@ function ReaderInner({ article }: { article: Article }) {
   /* ---------------- pointer: marks in the text ---------------- */
 
   const onTextClick = (e: React.MouseEvent) => {
+    if (isClickSuppressedByPencil()) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed) return;
     const t = e.target as HTMLElement;
@@ -468,17 +479,19 @@ function ReaderInner({ article }: { article: Article }) {
     }
   };
 
-  const onTextOver = (e: React.MouseEvent) => {
+  const onTextPointerOver = (e: React.PointerEvent) => {
+    if (e.pointerType === "touch") return;
     const g = (e.target as HTMLElement).closest<HTMLElement>("[data-g]");
     const id = g?.dataset.g?.split(" ").pop() ?? null;
     if (id !== useStore.getState().hoverGloss) setUI({ hoverGloss: id });
   };
 
-  // Clicking empty paper puts the active gloss down.
+  // Clicking empty paper puts the active gloss down. Ignore palm contacts while using Apple Pencil.
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
+      if (isPalmTouch(e)) return;
       const t = e.target as HTMLElement;
-      if (t.closest(".gloss, [data-g], .lens, .pop, header, aside, [role=dialog], .cite, .sheet, .reading-return")) return;
+      if (t.closest(".gloss, [data-g], .lens, .pop, header, aside, [role=dialog], .cite, .sheet, .reading-return, .pencil-bar")) return;
       if (useStore.getState().activeGloss) setUI({ activeGloss: null });
     };
     document.addEventListener("pointerdown", onDown);
@@ -660,7 +673,7 @@ function ReaderInner({ article }: { article: Article }) {
                 </div>
               </header>
 
-              <div ref={setArticleEl} className={`prose-read${article.blocks.length > 400 ? " is-long" : ""}`} onClick={onTextClick} onMouseOver={onTextOver} onMouseLeave={() => setUI({ hoverGloss: null })}>
+              <div ref={setArticleEl} className={`prose-read${article.blocks.length > 400 ? " is-long" : ""}`} onClick={onTextClick} onPointerOver={onTextPointerOver} onPointerLeave={(e) => e.pointerType !== "touch" && setUI({ hoverGloss: null })}>
                 {renderedBlocks}
               </div>
 
@@ -699,7 +712,14 @@ function ReaderInner({ article }: { article: Article }) {
           </p>
         )}
 
-        <Lens rootEl={articleEl} openHighlight={openHl} />
+        <Lens rootEl={articleEl} openHighlight={openHl} pencilSelection={pencilSel} />
+        <PencilStroke
+          rootEl={articleEl}
+          onSelect={(anchor) => setPencilSel({ anchor, at: Date.now() })}
+          onHighlighted={(highlight) => setToast({ kind: "pencil-hl", highlight })}
+          onErased={(removed) => setToast({ kind: "pencil-erase", removed })}
+        />
+        <PencilBar />
         <VocabularyHighlights root={articleEl} /><WordWise root={articleEl} />
         <ListenBar />
         <SignInNudge />
@@ -752,6 +772,37 @@ function ReaderInner({ article }: { article: Article }) {
             ) : (
               <span>{t("reader.selectHintDesktop")}</span>
             )}
+          </Toast>
+        )}
+        {toast?.kind === "pencil-hl" && (
+          <Toast onClose={() => setToast(null)}>
+            <span>{t("pencil.highlighted")}</span>
+            <button
+              type="button"
+              onClick={() => {
+                useStore.getState().removeHighlight(articleId, toast.highlight.id);
+                setToast(null);
+              }}
+              className="font-medium underline decoration-lens-mute underline-offset-4"
+            >
+              {t("pencil.undo")}
+            </button>
+          </Toast>
+        )}
+        {toast?.kind === "pencil-erase" && (
+          <Toast onClose={() => setToast(null)}>
+            <span>{t("pencil.erased")}</span>
+            <button
+              type="button"
+              onClick={() => {
+                const add = useStore.getState().addHighlight;
+                for (const h of toast.removed) add(h);
+                setToast(null);
+              }}
+              className="font-medium underline decoration-lens-mute underline-offset-4"
+            >
+              {t("pencil.undo")}
+            </button>
           </Toast>
         )}
       </div>

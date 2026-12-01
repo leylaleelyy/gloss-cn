@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, BadgeCheck, BookA, Check, Copy, Ellipsis, Eraser, Feather, Highlighter, Lightbulb, PenLine, Scale, Waypoints, type LucideIcon } from "lucide-react";
+import { ArrowUp, BadgeCheck, BookA, Check, Copy, Ellipsis, Eraser, Feather, Highlighter, ImagePlus, Lightbulb, PenLine, Scale, Waypoints, type LucideIcon } from "lucide-react";
 import { ACTIONS, isShortSelection, type Action } from "@/lib/actions";
 import { MARKERS, type Marker } from "@/lib/settings";
 import { anchorToRange, selectionToAnchor } from "@/lib/anchor";
@@ -9,6 +9,7 @@ import { startGloss } from "@/lib/ask";
 import { uid, useStore, type Anchor } from "@/lib/store";
 import { actionHint, actionLabel, useI18n } from "@/lib/ui-lang";
 import { useReader } from "./context";
+import { IllustrateSwitch } from "./IllustrateSwitch";
 import { WebSwitch } from "./WebSwitch";
 
 type LensState = {
@@ -16,12 +17,15 @@ type LensState = {
   mode: "actions" | "ask" | "note";
   highlightId?: string;
   initial?: string;
+  /** Opened by direct Apple Pencil drag (no native iOS callout to avoid). */
+  fromPencil?: boolean;
 };
 
 const ICONS: Partial<Record<Action, LucideIcon>> = {
   explain: Lightbulb,
   define: BookA,
   simplify: Feather,
+  illustrate: ImagePlus,
   check: BadgeCheck,
   connect: Waypoints,
   counter: Scale,
@@ -44,13 +48,23 @@ const STARTERS = {
  * a question box; pick an action and the answer is written in the margin.
  */
 export type OpenHighlight = { id: string; anchor: Anchor; at: number; note?: boolean };
+export type PencilSelection = { anchor: Anchor; at: number };
 
-export function Lens({ rootEl, openHighlight }: { rootEl: HTMLElement | null; openHighlight: OpenHighlight | null }) {
+export function Lens({
+  rootEl,
+  openHighlight,
+  pencilSelection,
+}: {
+  rootEl: HTMLElement | null;
+  openHighlight: OpenHighlight | null;
+  pencilSelection?: PencilSelection | null;
+}) {
   const { ix } = useReader();
   const { lang, t } = useI18n();
   const [lens, setLens] = useState<LensState | null>(null);
   const [pos, setPos] = useState<{ x: number; y: number; below: boolean; arrow: number; docked: boolean } | null>(null);
   const [draft, setDraft] = useState("");
+  const [illustrate, setIllustrate] = useState(false);
   const [copied, setCopied] = useState(false);
   const [menu, setMenu] = useState(false);
   const marker = useStore((s) => s.settings.marker);
@@ -87,6 +101,7 @@ export function Lens({ rootEl, openHighlight }: { rootEl: HTMLElement | null; op
       setLens(null);
       setPos(null);
       setDraft("");
+      setIllustrate(false);
       setMenu(false);
       setUI({ pending: null, activeHighlight: null });
       if (clearSelection) window.getSelection()?.removeAllRanges();
@@ -111,12 +126,13 @@ export function Lens({ rootEl, openHighlight }: { rootEl: HTMLElement | null; op
     };
     const onDown = (e: PointerEvent) => {
       if (boxRef.current?.contains(e.target as Node)) return;
+      if (e.pointerType === "touch" && ((e.width ?? 0) > 38 || (e.height ?? 0) > 38)) return;
       // iOS may cancel the pointer when native selection handles take over.
       // Keep listening to selectionchange during touch selection.
       dragging.current = e.pointerType === "mouse" && rootEl.contains(e.target as Node);
       // Clicking away from a note keeps it, the way paper would.
       if (lensRef.current?.mode === "note") saveNote();
-      if (lensRef.current?.mode === "ask" || lensRef.current?.mode === "note" || lensRef.current?.highlightId) close(false);
+      if (lensRef.current?.mode === "ask" || lensRef.current?.mode === "note" || lensRef.current?.highlightId || lensRef.current?.fromPencil) close(false);
     };
     const onUp = () => {
       if (!dragging.current) return;
@@ -163,6 +179,15 @@ export function Lens({ rootEl, openHighlight }: { rootEl: HTMLElement | null; op
     setUI({ activeHighlight: openHighlight.id });
   }, [openHighlight, setUI, ix]);
 
+  // Direct Apple Pencil drag selection opens the lens right beside the passage.
+  useEffect(() => {
+    if (!pencilSelection) return;
+    window.getSelection()?.removeAllRanges();
+    setLens({ anchor: pencilSelection.anchor, mode: "actions", fromPencil: true });
+    setMenu(false);
+    setUI({ pending: pencilSelection.anchor, activeHighlight: null });
+  }, [pencilSelection, setUI]);
+
   // Follow the anchor while the page scrolls.
   // keepX: the box only changed size (colour dots, starters), so it stays put sideways.
   const lastX = useRef<number | null>(null);
@@ -171,7 +196,7 @@ export function Lens({ rootEl, openHighlight }: { rootEl: HTMLElement | null; op
     const box = boxRef.current;
     if (!l || !box) return;
     const sel = window.getSelection();
-    const range = l.mode === "actions" && !l.highlightId && sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : anchorToRange(l.anchor);
+    const range = l.mode === "actions" && !l.highlightId && !l.fromPencil && sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : anchorToRange(l.anchor);
     const rects = range ? Array.from(range.getClientRects()).filter((r) => r.width > 0) : [];
     if (!rects.length) return;
     const first = rects[0];
@@ -184,14 +209,15 @@ export function Lens({ rootEl, openHighlight }: { rootEl: HTMLElement | null; op
     const coarse = window.matchMedia("(pointer: coarse)").matches;
     // On touch, dock live selections at the foot of the visual viewport (avoiding the OS callout),
     // and keep ask/note dialogs above the virtual keyboard instead of behind it.
-    if (coarse && ((l.mode === "actions" && !l.highlightId) || l.mode === "ask" || l.mode === "note")) {
+    // Direct Apple Pencil selections trigger no OS callout, so float right beside the passage.
+    if (coarse && ((l.mode === "actions" && !l.highlightId && !l.fromPencil) || l.mode === "ask" || l.mode === "note")) {
       const vv = window.visualViewport;
       const x = Math.max(12, (vw - w) / 2);
       const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
       setPos({ x, y: Math.max(12, bottom - h - 20), below: false, arrow: 0, docked: true });
       return;
     }
-    let below = coarse || first.top - h - 12 < 64;
+    let below = (coarse && !l.fromPencil) || first.top - h - 12 < 64;
     let y = below ? lastR.bottom + 12 : first.top - h - 12;
     if (below && y + h > window.innerHeight - 8) {
       below = false;
@@ -308,13 +334,18 @@ export function Lens({ rootEl, openHighlight }: { rootEl: HTMLElement | null; op
   if (!lens) return null;
 
   const run = (action: Action, question?: string) => {
-    startGloss(ix, { anchor: lens.anchor, action, question });
+    startGloss(ix, {
+      anchor: lens.anchor,
+      action,
+      question,
+      ...(illustrate || action === "illustrate" ? { illustrate: "force" as const } : {}),
+    });
     close();
   };
 
   const short = isShortSelection(lens.anchor.quote);
   const primary: Action[] = ["explain", "define", "simplify"];
-  const more: Action[] = ["check", "connect", "counter"];
+  const more: Action[] = ["illustrate", "check", "connect", "counter"];
   const existing = lens.highlightId ? useStore.getState().highlights[ix.article.id]?.find((h) => h.id === lens.highlightId) : undefined;
   const markerColor = MARKERS.find((m) => m.key === marker)?.color;
 
@@ -536,8 +567,10 @@ export function Lens({ rootEl, openHighlight }: { rootEl: HTMLElement | null; op
                 }}
                 placeholder={short ? t("lens.askWord") : t("lens.askPassage")}
                 aria-label={t("lens.askInputAria")}
+                enterKeyHint="send"
                 className="h-8 min-w-0 flex-1 bg-transparent text-[14px] text-lens-fg outline-none focus-visible:outline-none placeholder:text-lens-mute"
               />
+              <IllustrateSwitch tone="lens" on={illustrate} onChange={setIllustrate} />
               <WebSwitch tone="lens" />
               <button
                 type="submit"

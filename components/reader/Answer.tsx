@@ -70,8 +70,8 @@ function Cite({ n, label }: { n: number; label: string }) {
         peek(null);
         jumpTo(n, { remember: true });
       }}
-      onMouseEnter={(e) => exists && peek(n, e.currentTarget.getBoundingClientRect())}
-      onMouseLeave={() => peek(null)}
+      onPointerEnter={(e) => e.pointerType !== "touch" && exists && peek(n, e.currentTarget.getBoundingClientRect())}
+      onPointerLeave={(e) => e.pointerType !== "touch" && peek(null)}
       onFocus={(e) => exists && peek(n, e.currentTarget.getBoundingClientRect())}
       onBlur={() => peek(null)}
       aria-label={t("answer.jumpPara", { n })}

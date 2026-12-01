@@ -62,6 +62,8 @@ const TASKS: Record<Exclude<Action, "ask">, string> = {
     "Define this as it is used here, in one or two sentences. Only if it is archaic, technical or used in an unusual sense, say so and give the plain modern equivalent. Never remark that a word is standard, common or not archaic.",
   simplify:
     "Rewrite this in plain, modern language that keeps the full meaning. Then add one short line on the point it makes.",
+  illustrate:
+    "Explain this passage clearly and visually. Use the generate_image tool to create one clean educational illustration or diagram that clarifies the core idea, mechanism, or scene, then write a concise explanation (2 to 4 sentences) that guides the reader through what the illustration shows.",
   check:
     "Does this still hold up? Compare it with current knowledge: say what has held up, what has changed, and how confident you are. This task is mostly outside the text, so mark it as such. 3 to 5 sentences.",
   connect:
@@ -95,6 +97,10 @@ export const isLengthKey = (v: unknown): v is LengthKey => typeof v === "string"
 /** When web_search is offered: when to use it, and how. After the text, so the cached prefix is unchanged. */
 const TOOL_NOTE = `You can call web_search. Use it when the question turns on something the text does not explain: a specific person, organisation, place, work or event named in the selection, or anything that may have changed since the text was written. Do not use it for what the text says or for plain word meanings. If you use it, call it straight away, with no words before the call. Cite what a result says as [1], [2] and keep [¶n] for the text.`;
 
+const IMAGE_TOOL_AUTO = `You can also call generate_image to create an explanatory illustration or diagram. Use it when the reader asks for a picture, diagram, chart, or visual explanation (for example "画张图", "配图", "图解", "draw a diagram", "illustrate"), or when a visual diagram genuinely clarifies a complex spatial, structural, or conceptual idea. Do not generate an image for simple word definitions or straightforward text questions. If you call generate_image, call it straight away with no words before the call, then write your explanation referencing the illustration.`;
+
+const IMAGE_TOOL_FORCE = `The reader specifically asked for an illustrated explanation. Call generate_image straight away (with no preamble text before the tool call) to create one clear educational illustration or diagram for this question, then explain the answer clearly while referring to what the illustration shows.`;
+
 export function buildMessages(
   doc: DocPayload,
   thread: ThreadPayload,
@@ -102,7 +108,8 @@ export function buildMessages(
   length: LengthKey = "normal",
   web?: string,
   tool = false,
-  language?: unknown
+  language?: unknown,
+  illustrateTool: "off" | "auto" | "force" = "off"
 ): ChatMessage[] {
   // The length note and any web results come after the document, so the cached prefix is unchanged.
   return [
@@ -111,6 +118,11 @@ export function buildMessages(
     { role: "system", content: languageInstruction(language) },
     ...(web ? [{ role: "system" as const, content: web }] : []),
     ...(tool ? [{ role: "system" as const, content: TOOL_NOTE }] : []),
+    ...(illustrateTool === "force"
+      ? [{ role: "system" as const, content: IMAGE_TOOL_FORCE }]
+      : illustrateTool === "auto"
+        ? [{ role: "system" as const, content: IMAGE_TOOL_AUTO }]
+        : []),
     { role: "user", content: firstTurn(thread) },
     ...history.map((m) => ({ role: m.role, content: m.content })),
   ];

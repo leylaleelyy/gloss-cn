@@ -1,0 +1,252 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { normalizeProvider } from "../lib/provider-config.ts";
+import { IMAGE_PROVIDERS, imageGenerationPayload, imageProvider } from "../lib/image-models.ts";
+
+// 1. Unit tests for image provider config & key isolation.
+const chat = normalizeProvider({ baseUrl: "https://api.deepseek.com", model: "deepseek-chat", apiKey: "chat-secret" });
+assert.equal(imageProvider(chat).baseUrl, "https://api.deepseek.com");
+assert.equal(imageProvider(chat).apiKey, "chat-secret");
+assert.equal(imageProvider(chat).imageModel, "");
+
+for (const preset of IMAGE_PROVIDERS) {
+  const cfg = normalizeProvider({
+    ...chat,
+    imageBaseUrl: preset.baseUrl,
+    imageApiKey: "img-secret",
+    imageModel: preset.models[0].id,
+  });
+  const resolved = imageProvider(cfg);
+  assert.equal(resolved.baseUrl, preset.baseUrl);
+  assert.equal(resolved.imageModel, preset.models[0].id);
+  assert.equal(resolved.apiKey, "img-secret");
+  assert.equal(imageProvider({ ...cfg, imageApiKey: "" }).apiKey, "", "Independent image provider must never inherit chat key");
+}
+assert.throws(() => normalizeProvider({ ...chat, imageBaseUrl: "file:///etc", imageModel: "x" }));
+assert.throws(() => normalizeProvider({ ...chat, imageBaseUrl: "https://user:pass@example.com/v1", imageModel: "x" }));
+assert.throws(() => normalizeProvider({ ...chat, imageBaseUrl: "https://example.com/v1" }));
+
+assert.equal("response_format" in imageGenerationPayload("gpt-image-1", "test"), false);
+assert.equal(imageGenerationPayload("dall-e-3", "test").response_format, "b64_json");
+
+// 2. End-to-end integration tests for /api/ask (tool call + force fallback + missing model) and /api/illustrate.
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00]);
+const PNG_B64 = PNG_BYTES.toString("base64");
+
+const chatRequests = [];
+const imageRequests = [];
+let rejectFormatOnce = false;
+
+const chatMock = createServer(async (req, res) => {
+  let raw = "";
+  for await (const chunk of req) raw += chunk;
+  const body = raw ? JSON.parse(raw) : {};
+  chatRequests.push({ path: req.url, auth: req.headers.authorization, body });
+
+  if (req.url.endsWith("/images/generations")) {
+    return res.end(JSON.stringify({ data: [{ b64_json: PNG_B64 }] }));
+  }
+
+  // Draft illustration prompt JSON completion.
+  if (!body.stream && body.response_format?.type === "json_object") {
+    return res.end(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                prompt: "A clean schematic showing chalk layers formed from ancient marine shells.",
+                caption: "白垩层由远古海洋生物外壳沉积形成的示意图",
+              }),
+            },
+          },
+        ],
+        usage: { prompt_tokens: 40, completion_tokens: 20 },
+      })
+    );
+  }
+
+  // Streaming /chat/completions.
+  res.setHeader("Content-Type", "text/event-stream");
+  const lastUser = [...(body.messages ?? [])].reverse().find((m) => m.role === "user")?.content ?? "";
+  const hasToolResult = (body.messages ?? []).some((m) => m.role === "tool");
+
+  // Case A: Chat model decides to call generate_image tool.
+  if (!hasToolResult && typeof lastUser === "string" && lastUser.includes("画一张图") && body.tools?.some((t) => t.function?.name === "generate_image")) {
+    const args = JSON.stringify({
+      prompt: "Editorial diagram showing sedimentation of globigerina ooze into chalk cliffs.",
+      caption: "海底软泥沉积形成白垩岩的过程",
+    });
+    const frames = [
+      { choices: [{ delta: { content: "好的，我先画一张图。" } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: "call_img_1", function: { name: "generate_image", arguments: args.slice(0, 30) } }] } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(30) } }] } }] },
+      { choices: [], usage: { prompt_tokens: 30, completion_tokens: 15 } },
+    ];
+    return res.end(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join("") + "data: [DONE]\n\n");
+  }
+
+  // Case B: Answer after tool result or direct text answer (no tool call).
+  const answerText = hasToolResult
+    ? "==如图所示，白垩是由远古微小海洋生物的钙质外壳沉积而成。=="
+    : "==白垩记录了海底长期沉积的历史。== 这段文字用粉笔引出地质演化。";
+  return res.end(
+    `data: ${JSON.stringify({ choices: [{ delta: { content: answerText } }] })}\n\n` +
+      `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 50, completion_tokens: 18 } })}\n\n` +
+      `data: [DONE]\n\n`
+  );
+});
+
+const imageMock = createServer(async (req, res) => {
+  let raw = "";
+  for await (const chunk of req) raw += chunk;
+  const body = raw ? JSON.parse(raw) : {};
+  imageRequests.push({ path: req.url, auth: req.headers.authorization, body });
+
+  if (rejectFormatOnce && "response_format" in body) {
+    rejectFormatOnce = false;
+    res.statusCode = 400;
+    return res.end(JSON.stringify({ error: { message: "Unknown parameter: response_format" } }));
+  }
+
+  return res.end(JSON.stringify({ data: [{ b64_json: PNG_B64 }] }));
+});
+
+chatMock.listen(0, "127.0.0.1");
+imageMock.listen(0, "127.0.0.1");
+await Promise.all([once(chatMock, "listening"), once(imageMock, "listening")]);
+
+const chatUrl = `http://127.0.0.1:${chatMock.address().port}/v1`;
+const imageUrl = `http://127.0.0.1:${imageMock.address().port}/v1`;
+
+const separatedConfig = normalizeProvider({
+  baseUrl: chatUrl,
+  model: "mock-chat",
+  apiKey: "chat-only-key",
+  imageBaseUrl: imageUrl,
+  imageApiKey: "image-only-key",
+  imageModel: "dall-e-3",
+});
+
+const noImageConfig = normalizeProvider({
+  baseUrl: chatUrl,
+  model: "mock-chat",
+  apiKey: "chat-only-key",
+});
+
+let output = "";
+const app = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", "3104"], {
+  env: { ...process.env, NEXT_PUBLIC_DESKTOP_LOCAL: "1" },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+app.stdout.on("data", (c) => (output += c));
+app.stderr.on("data", (c) => (output += c));
+
+const origin = "http://127.0.0.1:3104";
+const post = (path, body, cfg = separatedConfig) =>
+  fetch(origin + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Gloss-Provider": encodeURIComponent(JSON.stringify(cfg)) },
+    body: JSON.stringify(body),
+  });
+
+const parseSSE = (raw) =>
+  raw
+    .split("\n\n")
+    .filter((f) => f.startsWith("data:"))
+    .map((f) => JSON.parse(f.slice(5).trim()));
+
+try {
+  let ready = false;
+  for (let i = 0; i < 80; i++) {
+    if (app.exitCode !== null) throw new Error(output);
+    try {
+      ready = (await fetch(origin + "/api/desktop-health")).ok;
+    } catch {}
+    if (ready) break;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  assert.ok(ready, output);
+
+  const doc = { title: "On a Piece of Chalk", paras: [{ n: 1, text: "Chalk is made of ancient microscopic marine shells." }] };
+
+  // Test 1: /api/ask tool-call flow (model invokes generate_image -> image streamed -> explanation streamed).
+  const res1 = await post("/api/ask", { doc, thread: { action: "ask", question: "请画一张图解释白垩是如何形成的" }, search: false });
+  assert.equal(res1.status, 200);
+  const ev1 = parseSSE(await res1.text());
+  assert.ok(ev1.some((e) => e.type === "reset"), "Preamble before tool call is cleared");
+  assert.ok(ev1.some((e) => e.type === "generating_image"), "Streams generating_image status");
+  const imgEv1 = ev1.find((e) => e.type === "image");
+  assert.ok(imgEv1, "Streams generated image event");
+  assert.equal(imgEv1.mime, "image/png");
+  assert.equal(imgEv1.data, PNG_B64);
+  assert.equal(imgEv1.model, "dall-e-3");
+  assert.match(imgEv1.caption, /白垩岩/);
+  assert.ok(ev1.some((e) => e.type === "content" && e.text.includes("如图所示")), "Streams post-tool text explanation");
+  assert.equal(ev1.at(-1).type, "done");
+  assert.equal(imageRequests.at(-1).auth, "Bearer image-only-key", "Image request uses separate image API key");
+  assert.equal(chatRequests.at(-1).auth, "Bearer chat-only-key", "Chat request uses chat API key");
+
+  // Test 2: /api/ask force fallback when chat model does NOT invoke generate_image tool.
+  const imgCountBefore = imageRequests.length;
+  const res2 = await post("/api/ask", {
+    doc,
+    thread: { action: "illustrate", quote: "Chalk is made of ancient microscopic marine shells." },
+    search: false,
+  });
+  assert.equal(res2.status, 200);
+  const ev2 = parseSSE(await res2.text());
+  const imgEv2 = ev2.find((e) => e.type === "image");
+  assert.ok(imgEv2, "Force mode falls back to drafting + generating illustration when model skips tool call");
+  assert.equal(imageRequests.length, imgCountBefore + 1);
+  assert.match(imgEv2.caption, /白垩层/);
+
+  // Test 3: /api/ask force mode with NO image model configured still answers in text + emits needImageModel.
+  const res3 = await post(
+    "/api/ask",
+    { doc, thread: { action: "ask", question: "讲讲这段" }, search: false, illustrate: "force" },
+    noImageConfig
+  );
+  assert.equal(res3.status, 200);
+  const ev3 = parseSSE(await res3.text());
+  assert.ok(ev3.some((e) => e.type === "content" && e.text.includes("白垩")), "Text answer still succeeds");
+  const errEv3 = ev3.find((e) => e.type === "image_error");
+  assert.ok(errEv3?.needImageModel === true, "Reports needImageModel so UI can prompt settings");
+
+  // Test 4: Standalone /api/illustrate + 400 retry when provider rejects response_format.
+  rejectFormatOnce = true;
+  const res4 = await post("/api/illustrate", {
+    title: doc.title,
+    quote: doc.paras[0].text,
+    question: "白垩怎么形成的？",
+    answer: "由海洋生物外壳沉积形成。",
+    responseLanguage: "zh-CN",
+  });
+  assert.equal(res4.status, 200);
+  const j4 = await res4.json();
+  assert.equal(j4.mime, "image/png");
+  assert.equal(j4.data, PNG_B64);
+  assert.ok(j4.id.startsWith("img_"));
+  assert.equal("response_format" in imageRequests.at(-1).body, false, "Retried cleanly without response_format");
+
+  // Test 5: /api/illustrate validation & missing image model & keyless isolation.
+  assert.equal((await post("/api/illustrate", {})).status, 400);
+  const resMissing = await post("/api/illustrate", { answer: "test" }, noImageConfig);
+  assert.equal(resMissing.status, 400);
+  assert.equal((await resMissing.json()).code, "need_image_model");
+
+  const keylessImgCfg = normalizeProvider({ ...separatedConfig, imageApiKey: "" });
+  const resKeyless = await post("/api/illustrate", { prompt: "Simple chalk diagram", caption: "示意图" }, keylessImgCfg);
+  assert.equal(resKeyless.status, 200);
+  assert.equal(imageRequests.at(-1).auth, undefined, "Keyless independent image provider never leaks chat key");
+
+  console.log("PASS: Q&A image generation (tool call, force fallback, /api/illustrate, separate provider isolation, format retry).");
+} finally {
+  app.kill("SIGTERM");
+  if (app.exitCode === null) await once(app, "exit");
+  chatMock.closeAllConnections();
+  imageMock.closeAllConnections();
+  await Promise.all([new Promise((r) => chatMock.close(r)), new Promise((r) => imageMock.close(r))]);
+}

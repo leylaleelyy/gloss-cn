@@ -1,12 +1,13 @@
 /** Quick actions on a selection. Shared by the lens (labels) and the server (prompts). */
 
-export type Action = "ask" | "explain" | "define" | "simplify" | "check" | "connect" | "counter";
+export type Action = "ask" | "explain" | "define" | "simplify" | "illustrate" | "check" | "connect" | "counter";
 
 export const ACTIONS: Record<Action, { label: string; hint: string }> = {
   ask: { label: "Ask", hint: "Type any question about it" },
   explain: { label: "Explain", hint: "What it means here, and why it is here" },
   define: { label: "Dictionary", hint: "Contextual dictionary · 语境词典" },
   simplify: { label: "Analyze", hint: "Sentence study · 简化、翻译与语法分析" },
+  illustrate: { label: "Illustrate", hint: "Explain with a generated diagram or picture" },
   check: { label: "Fact-check", hint: "Does it still hold up? Searches the web" },
   connect: { label: "Related", hint: "Where else the text takes this up" },
   counter: { label: "Counterpoint", hint: "The strongest objection to it" },
@@ -27,6 +28,7 @@ export const ACTION_QUESTIONS: Record<Action, string> = {
   explain: "What does this mean here?",
   define: "What does this word mean here?",
   simplify: "Analyze the language and structure of this selection.",
+  illustrate: "Illustrate and explain this passage visually.",
   check: "Does this still hold up?",
   connect: "Where else does the text take this up?",
   counter: "What is the strongest objection?",

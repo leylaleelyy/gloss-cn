@@ -45,14 +45,26 @@ export function costFor(key: ModelKey, prompt: number, cached: number, completio
 /** A web result an answer can cite as [n]. */
 export type Source = { n: number; title: string; url: string; site: string; date?: string };
 
+/** An explanatory illustration generated for a Q&A turn. Bytes live in IndexedDB / /api/assets. */
+export type GlossImage = {
+  id: string;
+  caption?: string;
+  prompt: string;
+  model?: string;
+  assetId?: string;
+};
+
 export type StreamEvent =
   | { type: "meta"; model: string }
   | { type: "searching" }
-  /** The model asked for a tool (web search); the route runs it and asks again. Never sent to the browser. */
+  | { type: "generating_image"; caption?: string }
+  /** The model asked for a tool; the route runs it and asks again. Never sent to the browser. */
   | { type: "tool"; id: string; name: string; args: string }
   /** Drop what was written so far: a line before a tool call ("I'll look that up") that the real answer replaces. */
   | { type: "reset" }
   | { type: "sources"; sources: Source[] }
+  | { type: "image"; id: string; mime: string; data: string; caption?: string; prompt: string; model?: string }
+  | { type: "image_error"; text: string; needImageModel?: boolean }
   | { type: "content"; text: string }
   | { type: "usage"; usage: Usage }
   | { type: "done" }

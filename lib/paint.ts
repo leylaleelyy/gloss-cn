@@ -5,10 +5,11 @@
  */
 
 import { TOPIC, type TopicKey } from "./library";
+import { imageGenerationPayload, imageProvider } from "./image-models";
 import { getProvider, aiHeaders } from "./provider";
 
 export async function paintCover(req: { scene: string; topic: TopicKey; apiKey?: string; signal?: AbortSignal }): Promise<{ ok: true; jpeg: Uint8Array } | { ok: false; error: string }> {
-  const provider = await getProvider();
+  const provider = imageProvider(await getProvider());
   if (!provider.imageModel) return { ok: false, error: "Set an image model in AI settings to paint covers." };
   const prompt = `Editorial risograph print. ${req.scene.replace(/\.?$/, ".")} Two-colour palette of ${TOPIC[req.topic].inks} ink on warm cream paper filling the whole image, grain and halftone texture, mid-century book-cover illustration, wordless, no lettering, no border.`;
   let res: Response;
@@ -17,7 +18,7 @@ export async function paintCover(req: { scene: string; topic: TopicKey; apiKey?:
       method: "POST",
       signal: req.signal,
       headers: aiHeaders(provider),
-      body: JSON.stringify({ model: provider.imageModel, prompt, size: "1024x1024", n: 1, response_format: "b64_json" }),
+      body: JSON.stringify(imageGenerationPayload(provider.imageModel, prompt)),
     });
   } catch (e) {
     return { ok: false, error: `Could not reach the AI provider: ${String(e)}` };

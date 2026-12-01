@@ -1,0 +1,156 @@
+"use client";
+
+import { create } from "zustand";
+import { anchorFromPoints, anchorsOverlap, isPalmGeometryOrTiming, type PencilMode } from "./pencil-core";
+import type { Point } from "./store";
+
+export { anchorFromPoints, anchorsOverlap, type PencilMode };
+
+const MODE_KEY = "gloss:pencil-mode";
+
+function readSavedMode(): PencilMode {
+  if (typeof window === "undefined") return "select";
+  try {
+    const v = localStorage.getItem(MODE_KEY);
+    if (v === "select" || v === "highlight" || v === "erase") return v;
+  } catch {}
+  return "select";
+}
+
+type PencilState = {
+  /** Becomes true as soon as an Apple Pencil / stylus pointer event is observed. */
+  detected: boolean;
+  mode: PencilMode;
+  collapsed: boolean;
+  /** True while a Pencil stroke is actively dragging across the page. */
+  dragging: boolean;
+  setDetected: () => void;
+  setMode: (mode: PencilMode) => void;
+  setCollapsed: (collapsed: boolean) => void;
+  setDragging: (dragging: boolean) => void;
+};
+
+export const usePencil = create<PencilState>((set) => ({
+  detected: false,
+  mode: "select",
+  collapsed: false,
+  dragging: false,
+  setDetected: () =>
+    set((st) => {
+      if (st.detected) return st;
+      if (typeof document !== "undefined") document.documentElement.dataset.pencil = "true";
+      return { detected: true, mode: readSavedMode() };
+    }),
+  setMode: (mode) => {
+    try {
+      localStorage.setItem(MODE_KEY, mode);
+    } catch {}
+    set({ mode });
+  },
+  setCollapsed: (collapsed) => set({ collapsed }),
+  setDragging: (dragging) => set({ dragging }),
+}));
+
+/** Track recent Pencil activity for palm rejection without forcing React re-renders. */
+let lastPenAt = 0;
+let penDown = false;
+let suppressClickUntil = 0;
+
+export function notePencilActivity(active?: boolean, now = Date.now()) {
+  lastPenAt = now;
+  if (active !== undefined) penDown = active;
+  if (!usePencil.getState().detected) usePencil.getState().setDetected();
+}
+
+export function notePencilStrokeEnd(now = Date.now()) {
+  lastPenAt = now;
+  penDown = false;
+  suppressClickUntil = now + 260;
+}
+
+export function isClickSuppressedByPencil(now = Date.now()): boolean {
+  return now < suppressClickUntil;
+}
+
+export function isPalmTouch(
+  e: { pointerType?: string; width?: number; height?: number },
+  now = Date.now(),
+  opts?: { penActive?: boolean; lastPen?: number }
+): boolean {
+  return isPalmGeometryOrTiming(e, now, opts?.penActive ?? penDown, opts?.lastPen ?? lastPenAt);
+}
+
+/** Check whether a WebKit TouchEvent comes from Apple Pencil (`touchType === "stylus"`). */
+export function isStylusTouchEvent(e: TouchEvent): boolean {
+  if (e.touches.length !== 1) return false;
+  return (e.touches[0] as Touch & { touchType?: string }).touchType === "stylus";
+}
+
+function offsetWithin(el: HTMLElement, node: Node, offset: number): number {
+  const r = document.createRange();
+  r.selectNodeContents(el);
+  try {
+    r.setEnd(node, offset);
+  } catch {
+    return 0;
+  }
+  return r.toString().length;
+}
+
+type CaretPosition = { offsetNode: Node; offset: number };
+type DocWithCaret = Document & {
+  caretPositionFromPoint?: (x: number, y: number) => CaretPosition | null;
+  caretRangeFromPoint?: (x: number, y: number) => Range | null;
+};
+
+function rawCaretAt(x: number, y: number): { node: Node; offset: number } | null {
+  const doc = document as DocWithCaret;
+  if (typeof doc.caretPositionFromPoint === "function") {
+    const pos = doc.caretPositionFromPoint(x, y);
+    if (pos?.offsetNode) return { node: pos.offsetNode, offset: pos.offset };
+  }
+  if (typeof doc.caretRangeFromPoint === "function") {
+    const range = doc.caretRangeFromPoint(x, y);
+    if (range) return { node: range.startContainer, offset: range.startOffset };
+  }
+  return null;
+}
+
+/** Resolve screen coordinates (x, y) to a character Point inside `.prose-read`. */
+export function caretPointAt(x: number, y: number, root: HTMLElement, texts: Map<string, string>): Point | null {
+  const hit = rawCaretAt(x, y);
+  if (hit) {
+    const el = hit.node.nodeType === 1 ? (hit.node as Element) : hit.node.parentElement;
+    const blk = el?.closest<HTMLElement>("[data-block]");
+    if (blk && root.contains(blk)) {
+      const id = blk.dataset.block;
+      const textWrap = blk.querySelector<HTMLElement>(".blk-text");
+      if (id && textWrap) {
+        if (textWrap.contains(hit.node)) {
+          return { b: id, o: offsetWithin(textWrap, hit.node, hit.offset) };
+        }
+        const rect = textWrap.getBoundingClientRect();
+        const len = texts.get(id)?.length ?? (textWrap.textContent ?? "").length;
+        return { b: id, o: x <= rect.left + rect.width / 2 ? 0 : len };
+      }
+    }
+  }
+  // If the Pencil drifts slightly left/right into the margin beside a line, probe inward once.
+  const rootRect = root.getBoundingClientRect();
+  if (y >= rootRect.top && y <= rootRect.bottom && (x < rootRect.left || x > rootRect.right)) {
+    const clampedX = Math.max(rootRect.left + 8, Math.min(rootRect.right - 8, x));
+    if (Math.abs(clampedX - x) <= 48) {
+      const retry = rawCaretAt(clampedX, y);
+      if (retry) {
+        const el = retry.node.nodeType === 1 ? (retry.node as Element) : retry.node.parentElement;
+        const blk = el?.closest<HTMLElement>("[data-block]");
+        const id = blk?.dataset.block;
+        const textWrap = blk?.querySelector<HTMLElement>(".blk-text");
+        if (blk && id && textWrap && root.contains(blk) && textWrap.contains(retry.node)) {
+          return { b: id, o: offsetWithin(textWrap, retry.node, retry.offset) };
+        }
+      }
+    }
+  }
+  return null;
+}

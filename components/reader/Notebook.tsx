@@ -12,6 +12,7 @@ import { ACTIONS } from "@/lib/actions";
 import { actionLabel, useI18n } from "@/lib/ui-lang";
 import { notesMarkdown, pairsOf } from "@/lib/export";
 import { Answer, Sources } from "./Answer";
+import { GlossImages } from "./GlossImages";
 import { Writing } from "./Writing";
 import { useReader } from "./context";
 
@@ -238,7 +239,7 @@ function GlossEntry({ g }: { g: Gloss }) {
             <div className="mt-2 grid grid-cols-[16px_minmax(0,1fr)] items-baseline gap-x-2">
               <span aria-hidden className="text-[11.5px] font-semibold leading-none text-ink-4">A</span>
               <div className="min-w-0">
-                <AnswerBody t={p.a} />
+                <AnswerBody t={p.a} articleId={g.articleId} />
               </div>
             </div>
           </div>
@@ -261,16 +262,21 @@ function GlossEntry({ g }: { g: Gloss }) {
   );
 }
 
-function AnswerBody({ t }: { t?: Turn }) {
-  if (!t || (t.streaming && !t.content)) {
-    return <Writing />;
+function AnswerBody({ t, articleId }: { t?: Turn; articleId: string }) {
+  if (!t || (t.streaming && !t.content && !t.images?.length)) {
+    return t?.generatingImage ? <GlossImages articleId={articleId} generating compact /> : <Writing />;
   }
-  if (t.error && !t.content) return <p className="text-[13.5px] text-rubric-text">{t.error}</p>;
+  if (t.error && !t.content && !t.images?.length) return <p className="text-[13.5px] text-rubric-text">{t.error}</p>;
   return (
-    <Clamp watch={t.content}>
-      <Answer text={t.content} streaming={t.streaming} sources={t.sources} />
-      {!t.streaming && t.sources?.length ? <Sources sources={t.sources} /> : null}
-    </Clamp>
+    <>
+      <GlossImages articleId={articleId} images={t.images} generating={t.generatingImage} error={t.imageError} needImageModel={t.needImageModel} compact />
+      {t.content && (
+        <Clamp watch={t.content}>
+          <Answer text={t.content} streaming={t.streaming} sources={t.sources} />
+          {!t.streaming && t.sources?.length ? <Sources sources={t.sources} /> : null}
+        </Clamp>
+      )}
+    </>
   );
 }
 

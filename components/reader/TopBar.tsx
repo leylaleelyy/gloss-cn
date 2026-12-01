@@ -68,7 +68,7 @@ export function TopBar({ currentN, pastTitle, listenFrom }: { currentN: number |
     setPeek(false);
     setScrolledUp(false);
     const move = (e: PointerEvent) => {
-      if (e.pointerType === "mouse") setPeek((p) => e.clientY < (p ? 96 : 12));
+      if (e.pointerType === "mouse" || e.pointerType === "pen") setPeek((p) => e.clientY < (p ? 96 : 12));
     };
     window.addEventListener("pointermove", move, { passive: true });
     return () => window.removeEventListener("pointermove", move);

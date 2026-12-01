@@ -121,7 +121,7 @@ function snapshot(): Snapshot {
   for (const [aid, list] of Object.entries(st.glosses))
     for (const g of list) {
       // An answer still being written is left alone until it settles.
-      if (g.turns.some((t) => t.streaming)) busy.add(`glosses:${g.id}`);
+      if (g.turns.some((t) => t.streaming || t.generatingImage)) busy.add(`glosses:${g.id}`);
       else put("glosses", g.id, aid, g);
     }
   for (const [aid, b] of Object.entries(st.briefs)) {

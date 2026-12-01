@@ -8,9 +8,11 @@ export type ProviderConfig = {
   speechModel: string;
   speechVoice: string;
   imageModel: string;
+  imageBaseUrl: string;
+  imageApiKey: string;
 };
 
-export const EMPTY_PROVIDER: ProviderConfig = { baseUrl: "", apiKey: "", model: "", visionModel: "", visionBaseUrl: "", visionApiKey: "", speechModel: "", speechVoice: "", imageModel: "" };
+export const EMPTY_PROVIDER: ProviderConfig = { baseUrl: "", apiKey: "", model: "", visionModel: "", visionBaseUrl: "", visionApiKey: "", speechModel: "", speechVoice: "", imageModel: "", imageBaseUrl: "", imageApiKey: "" };
 export const PROVIDER_STORAGE = "gloss:ai-provider";
 
 export function normalizeProvider(value: unknown): ProviderConfig {
@@ -31,6 +33,12 @@ export function normalizeProvider(value: unknown): ProviderConfig {
     if (!["http:", "https:"].includes(visionUrl.protocol) || visionUrl.username || visionUrl.password || visionUrl.search || visionUrl.hash) throw new Error("Use a valid vision API base URL.");
     config.visionBaseUrl = visionUrl.href.replace(/\/+$/, "");
     if (!config.visionModel) throw new Error("Choose a vision model for the separate vision provider.");
+  }
+  if (config.imageBaseUrl) {
+    const imageUrl = new URL(config.imageBaseUrl);
+    if (!["http:", "https:"].includes(imageUrl.protocol) || imageUrl.username || imageUrl.password || imageUrl.search || imageUrl.hash) throw new Error("Use a valid image API base URL.");
+    config.imageBaseUrl = imageUrl.href.replace(/\/+$/, "");
+    if (!config.imageModel) throw new Error("Choose an image model for the separate image provider.");
   }
   return config;
 }

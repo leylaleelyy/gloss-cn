@@ -4,7 +4,8 @@ import { create } from "zustand";
 import type { Analysis, Definition, LearningPreferences, VocabularyEntry } from "./learning";
 import type { Action } from "./actions";
 import type { Article, BriefData } from "./article";
-import { modelOf, type ModelKey, type Source, type Usage } from "./models";
+import { modelOf, type GlossImage, type ModelKey, type Source, type Usage } from "./models";
+import { forgetGlossImages } from "./gloss-images";
 import { responseLanguage } from "./response-language";
 import { libraryKey } from "./dedupe";
 import { markArticleDeleted } from "./sync-deletions";
@@ -28,6 +29,14 @@ export type Turn = {
   needKey?: boolean;
   /** Looking things up on the web before the answer starts. */
   searching?: boolean;
+  /** Generating an explanatory illustration for this answer. */
+  generatingImage?: boolean;
+  /** Explanatory illustrations generated for this turn (metadata only; bytes live in IndexedDB / /api/assets). */
+  images?: GlossImage[];
+  /** Non-fatal error while generating an illustration. */
+  imageError?: string;
+  /** True when image generation failed because no image model is configured. */
+  needImageModel?: boolean;
   /** The web results this answer may cite as [1], [2]. */
   sources?: Source[];
   error?: string;
@@ -247,6 +256,8 @@ export const useStore = create<State>((set, get) => ({
             t.streaming = false;
             if (!t.content) t.error = "Interrupted. Ask again to retry.";
           }
+          if (t.generatingImage) t.generatingImage = false;
+          if (t.searching) t.searching = false;
         }
       }
     }
@@ -295,11 +306,16 @@ export const useStore = create<State>((set, get) => ({
     })),
 
   removeGloss: (articleId, id) =>
-    set((st) => ({
-      glosses: { ...st.glosses, [articleId]: (st.glosses[articleId] ?? []).filter((g) => g.id !== id) },
-      activeGloss: st.activeGloss === id ? null : st.activeGloss,
-      hoverGloss: st.hoverGloss === id ? null : st.hoverGloss,
-    })),
+    set((st) => {
+      const target = (st.glosses[articleId] ?? []).find((g) => g.id === id);
+      const imageIds = target?.turns.flatMap((t) => t.images?.map((img) => img.id) ?? []) ?? [];
+      if (imageIds.length) forgetGlossImages(imageIds);
+      return {
+        glosses: { ...st.glosses, [articleId]: (st.glosses[articleId] ?? []).filter((g) => g.id !== id) },
+        activeGloss: st.activeGloss === id ? null : st.activeGloss,
+        hoverGloss: st.hoverGloss === id ? null : st.hoverGloss,
+      };
+    }),
 
   addHighlight: (h) => {
     set((st) => ({ highlights: { ...st.highlights, [h.articleId]: [...(st.highlights[h.articleId] ?? []), h] }, enteringHighlight: h.id }));
@@ -556,7 +572,7 @@ export const useStore = create<State>((set, get) => ({
       };
 
       const highlights = merge(st.highlights, c.highlights);
-      const glosses = merge(st.glosses, c.glosses, (g) => g.turns.some((t) => t.streaming));
+      const glosses = merge(st.glosses, c.glosses, (g) => g.turns.some((t) => t.streaming || t.generatingImage));
       const briefs = byArticle(st.briefs, c.briefs);
       const progress = byArticle(st.progress, c.progress);
       if (!libraryChanged && highlights === st.highlights && glosses === st.glosses && briefs === st.briefs && progress === st.progress) return st;

@@ -10,6 +10,7 @@ import { flushDocMigrations, useGlosses, useHighlights, useStore } from "@/lib/s
 import { libraryKey } from "@/lib/dedupe";
 import { actionLabel, useI18n } from "@/lib/ui-lang";
 import { keyLine } from "./Answer";
+import { GlossImages } from "./GlossImages";
 
 /**
  * The text body belongs to the device that imported it. Another device still
@@ -83,8 +84,9 @@ export function RemoteCards({ id }: { id: string }) {
         ) : (
           <ul className="mt-3 grid gap-3 sm:grid-cols-2">
             {glosses.map((g) => {
-              const answer = g.turns.filter((turn) => turn.role === "assistant" && turn.content).at(-1);
-              const line = answer ? keyLine(answer.content) : "";
+              const answer = g.turns.filter((turn) => turn.role === "assistant" && (turn.content || turn.images?.length)).at(-1);
+              const images = g.turns.flatMap((turn) => turn.images ?? []);
+              const line = answer?.content ? keyLine(answer.content) : "";
               return (
                 <li key={g.id} className="rounded-[16px] border border-rule bg-bg px-4 py-4">
                   <div className="flex items-baseline gap-2 text-[11.5px]">
@@ -93,6 +95,7 @@ export function RemoteCards({ id }: { id: string }) {
                   </div>
                   {g.anchor && <p className="mt-2 line-clamp-2 border-l-2 border-[var(--rubric-line)] pl-2.5 font-serif text-[14.5px] leading-snug text-ink-3">{g.anchor.quote}</p>}
                   {g.question && <p className="mt-2 text-[14px] font-medium leading-snug text-ink">{g.question}</p>}
+                  {images.length > 0 && <GlossImages articleId={id} images={images} compact />}
                   {line && <p className="mt-1.5 line-clamp-4 text-[13px] leading-[1.5] text-ink-2">{line}</p>}
                 </li>
               );

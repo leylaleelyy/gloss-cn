@@ -11,6 +11,7 @@ export async function getProvider(): Promise<ProviderConfig> {
     visionBaseUrl: process.env.AI_VISION_BASE_URL, visionApiKey: process.env.AI_VISION_API_KEY,
     speechModel: process.env.AI_SPEECH_MODEL, speechVoice: process.env.AI_SPEECH_VOICE,
     imageModel: process.env.AI_IMAGE_MODEL,
+    imageBaseUrl: process.env.AI_IMAGE_BASE_URL, imageApiKey: process.env.AI_IMAGE_API_KEY,
   });
 }
 

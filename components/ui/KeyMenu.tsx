@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { VisionSettings } from "./VisionSettings";
+import { ImageGenSettings } from "./ImageGenSettings";
 import { KeyRound } from "lucide-react";
 import { EMPTY_PROVIDER, PROVIDER_STORAGE, normalizeProvider, readProvider, type ProviderConfig } from "@/lib/provider-config";
 import { Popover, barBtn } from "./Popover";
@@ -100,10 +101,10 @@ function ProviderPanel({ current, appModel, onSave, close }: { appModel: string 
       <details className="mt-3 text-[12px] text-ink-2">
         <summary className="cursor-pointer">{t("key.advanced")}</summary>
         {selected !== "custom" && field("model", "Chat model", "Exact model ID")}
-        <VisionSettings key={selected} value={draft} onChange={config => { setDraft(config); setMessage(""); }} />
+        <VisionSettings key={`v-${selected}`} value={draft} onChange={config => { setDraft(config); setMessage(""); }} />
+        <ImageGenSettings key={`i-${selected}`} value={draft} onChange={config => { setDraft(config); setMessage(""); }} />
         {field("speechModel", "Speech model", "Required for read aloud")}
         {field("speechVoice", "Speech voice", "Required for read aloud")}
-        {field("imageModel", "Image model", "Required for painted covers")}
       </details>
       <p className="mt-3 text-[11px] text-ink-3">{t("key.savedNote")}</p>
       </div>

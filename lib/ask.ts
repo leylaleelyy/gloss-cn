@@ -7,8 +7,9 @@ import { hydrateLearning, useLearning } from "./learning-store";
 import type { Action } from "./actions";
 import type { BriefData } from "./article";
 import { docPayload, type DocIndex } from "./doc";
+import { saveGlossImage } from "./gloss-images";
 import { uid, useStore, type Anchor, type Gloss, type Turn } from "./store";
-import type { ModelKey, StreamEvent, Usage } from "./models";
+import type { GlossImage, ModelKey, StreamEvent, Usage } from "./models";
 import { MODELS, modelOf } from "./models";
 
 import { readProvider } from "./provider-config";
@@ -35,7 +36,7 @@ function lastAssistant(g: Gloss, fn: (t: Turn) => Turn): Gloss {
 }
 
 /** Streams the newest assistant turn of a gloss from /api/ask. */
-async function stream(ix: DocIndex, glossId: string, modelKey: ModelKey) {
+async function stream(ix: DocIndex, glossId: string, modelKey: ModelKey, illustrate?: "auto" | "force" | "off") {
   const st = useStore.getState();
   const articleId = ix.article.id;
   const g = (st.glosses[articleId] ?? []).find((x) => x.id === glossId);
@@ -57,9 +58,11 @@ async function stream(ix: DocIndex, glossId: string, modelKey: ModelKey) {
   const at = g.at ? ix.numbers.get(g.at) : undefined;
 
   const ctrl = new AbortController();
+  controllers.get(glossId)?.abort();
   controllers.set(glossId, ctrl);
   const update = (fn: (t: Turn) => Turn) => { if (controllers.get(glossId) === ctrl) useStore.getState().updateGloss(articleId, glossId, (x) => lastAssistant(x, fn)); };
 
+  const imageSaves: Promise<void>[] = [];
   try {
     const apiKey = readApiKey();
     const res = await fetch("/api/ask", {
@@ -75,12 +78,13 @@ async function stream(ix: DocIndex, glossId: string, modelKey: ModelKey) {
         thread: { action: g.action, quote: g.anchor?.quote, from, to, at, question: g.question },
         history,
         search: st.settings.search,
+        ...(illustrate ? { illustrate } : {}),
       }),
     });
     noteFree(res);
     if (!res.ok || !res.body) {
       const { error, needKey } = await failure(res);
-      update((t) => ({ ...t, streaming: false, error, needKey }));
+      update((t) => ({ ...t, streaming: false, generatingImage: false, error, needKey }));
       return;
     }
     const reader = res.body.getReader();
@@ -115,25 +119,52 @@ async function stream(ix: DocIndex, glossId: string, modelKey: ModelKey) {
           if (!timer) timer = setTimeout(flush, 50);
         } else if (e.type === "meta") update((t) => ({ ...t, model: e.model }));
         else if (e.type === "reset") {
-          // A line written before a web search ("Let me look that up") gives way to the answer.
+          // A line written before a tool call ("Let me look that up") gives way to the answer.
           pending = "";
           update((t) => ({ ...t, content: "" }));
         } else if (e.type === "searching") update((t) => ({ ...t, searching: true }));
-        else if (e.type === "sources") update((t) => ({ ...t, searching: false, sources: e.sources }));
+        else if (e.type === "generating_image") update((t) => ({ ...t, generatingImage: true, imageError: undefined, needImageModel: undefined }));
+        else if (e.type === "image") {
+          const ev = e;
+          const save = saveGlossImage(articleId, ev.id, ev.mime, ev.data)
+            .then(({ assetId }) => {
+              const entry: GlossImage = {
+                id: ev.id,
+                caption: ev.caption,
+                prompt: ev.prompt,
+                model: ev.model,
+                ...(assetId ? { assetId } : {}),
+              };
+              update((t) => ({
+                ...t,
+                generatingImage: false,
+                imageError: undefined,
+                needImageModel: undefined,
+                images: [...(t.images ?? []).filter((img) => img.id !== entry.id), entry],
+              }));
+            })
+            .catch(() => {
+              update((t) => ({ ...t, generatingImage: false, imageError: "无法在本地保存生成的图片。" }));
+            });
+          imageSaves.push(save);
+        } else if (e.type === "image_error") {
+          update((t) => ({ ...t, generatingImage: false, imageError: e.text, needImageModel: e.needImageModel }));
+        } else if (e.type === "sources") update((t) => ({ ...t, searching: false, sources: e.sources }));
         else if (e.type === "usage") update((t) => ({ ...t, usage: e.usage }));
         else if (e.type === "error") {
           flush();
-          update((t) => ({ ...t, streaming: false, error: e.text }));
+          update((t) => ({ ...t, streaming: false, generatingImage: false, error: e.text }));
         }
       }
     }
     if (timer) clearTimeout(timer);
     flush();
+    if (imageSaves.length) await Promise.all(imageSaves);
   } catch (err) {
-    if (ctrl.signal.aborted) update((t) => ({ ...t, streaming: false, error: t.content ? undefined : "Stopped." }));
-    else update((t) => ({ ...t, streaming: false, error: `Connection lost: ${String(err)}` }));
+    if (ctrl.signal.aborted) update((t) => ({ ...t, streaming: false, generatingImage: false, error: t.content ? undefined : "Stopped." }));
+    else update((t) => ({ ...t, streaming: false, generatingImage: false, error: `Connection lost: ${String(err)}` }));
   } finally {
-    update((t) => ({ ...t, streaming: false, searching: false }));
+    update((t) => ({ ...t, streaming: false, searching: false, generatingImage: false }));
     if (controllers.get(glossId) === ctrl) controllers.delete(glossId);
   }
 }
@@ -180,7 +211,7 @@ export function openRelatedGloss(ix: DocIndex, gloss: Gloss, action: "explain" |
 
 export function startGloss(
   ix: DocIndex,
-  opts: { anchor?: Anchor; at?: string; imageBlock?: string; action: Action; question?: string; modelKey?: ModelKey }
+  opts: { anchor?: Anchor; at?: string; imageBlock?: string; action: Action; question?: string; modelKey?: ModelKey; illustrate?: "auto" | "force" | "off" }
 ): string {
   const st = useStore.getState();
   if (opts.imageBlock) {
@@ -202,11 +233,11 @@ export function startGloss(
     turns: [{ role: "assistant", content: "", streaming: true, modelKey, model: MODELS[modelKey].label }],
   };
   st.addGloss(g);
-  void stream(ix, g.id, modelKey);
+  void stream(ix, g.id, modelKey, opts.illustrate);
   return g.id;
 }
 
-export function followUp(ix: DocIndex, glossId: string, question: string, modelKey?: ModelKey) {
+export function followUp(ix: DocIndex, glossId: string, question: string, modelKey?: ModelKey, illustrate?: "auto" | "force" | "off") {
   const st = useStore.getState();
   const mk = modelOf(modelKey ?? st.settings.model);
   st.updateGloss(ix.article.id, glossId, (g) => ({
@@ -217,7 +248,7 @@ export function followUp(ix: DocIndex, glossId: string, question: string, modelK
       { role: "assistant", content: "", streaming: true, modelKey: mk, model: MODELS[mk].label },
     ],
   }));
-  void stream(ix, glossId, mk);
+  void stream(ix, glossId, mk, illustrate);
 }
 
 /** Re-runs the latest answer, optionally on a different model. */
@@ -228,6 +259,84 @@ export function retry(ix: DocIndex, glossId: string, modelKey?: ModelKey) {
     lastAssistant(g, () => ({ role: "assistant", content: "", streaming: true, modelKey: mk, model: MODELS[mk].label }))
   );
   void stream(ix, glossId, mk);
+}
+
+/** Generate an explanatory illustration for the latest assistant turn of an existing gloss. */
+export async function illustrateGloss(ix: DocIndex, glossId: string) {
+  const st = useStore.getState();
+  const articleId = ix.article.id;
+  const g = (st.glosses[articleId] ?? []).find((x) => x.id === glossId);
+  if (!g) return;
+  const turn = [...g.turns].reverse().find((t) => t.role === "assistant");
+  if (!turn || turn.streaming || turn.generatingImage) return;
+
+  const lastUser = [...g.turns].reverse().find((t) => t.role === "user")?.content;
+  const ctrl = new AbortController();
+  controllers.get(glossId)?.abort();
+  controllers.set(glossId, ctrl);
+  const update = (fn: (t: Turn) => Turn) => {
+    if (controllers.get(glossId) === ctrl) useStore.getState().updateGloss(articleId, glossId, (x) => lastAssistant(x, fn));
+  };
+
+  update((t) => ({ ...t, generatingImage: true, imageError: undefined, needImageModel: undefined }));
+  try {
+    const blockId = g.anchor?.start.b ?? g.at;
+    const context = blockId ? ix.texts.get(blockId)?.slice(0, 3000) : undefined;
+    const res = await fetch("/api/illustrate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...providerHeaders() },
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        apiKey: readApiKey() || undefined,
+        model: modelOf(st.settings.model),
+        title: ix.article.title,
+        quote: g.anchor?.quote,
+        question: lastUser ?? g.question,
+        answer: turn.content,
+        context,
+        responseLanguage: st.settings.responseLanguage,
+      }),
+    });
+    const j = (await res.json().catch(() => ({}))) as {
+      id?: string;
+      mime?: string;
+      data?: string;
+      caption?: string;
+      prompt?: string;
+      model?: string;
+      error?: string;
+      code?: string;
+    };
+    if (!res.ok || !j.id || !j.mime || !j.data || !j.prompt) {
+      update((t) => ({
+        ...t,
+        generatingImage: false,
+        imageError: j.error ?? `图片生成失败（${res.status}）。`,
+        needImageModel: j.code === "need_image_model",
+      }));
+      return;
+    }
+    const { assetId } = await saveGlossImage(articleId, j.id, j.mime, j.data);
+    const entry: GlossImage = {
+      id: j.id,
+      caption: j.caption,
+      prompt: j.prompt,
+      model: j.model,
+      ...(assetId ? { assetId } : {}),
+    };
+    update((t) => ({
+      ...t,
+      generatingImage: false,
+      imageError: undefined,
+      needImageModel: undefined,
+      images: [...(t.images ?? []), entry],
+    }));
+  } catch (err) {
+    if (ctrl.signal.aborted) update((t) => ({ ...t, generatingImage: false }));
+    else update((t) => ({ ...t, generatingImage: false, imageError: err instanceof Error ? err.message : "图片生成失败。" }));
+  } finally {
+    if (controllers.get(glossId) === ctrl) controllers.delete(glossId);
+  }
 }
 
 export async function fetchBrief(ix: DocIndex) {

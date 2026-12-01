@@ -17,5 +17,5 @@ export async function POST(req: Request) {
 export async function GET() {
   const configured = await providerConfigured();
   const provider = configured ? await getProvider() : null;
-  return Response.json({ house: configured, model: provider?.model ?? null, free: null });
+  return Response.json({ house: configured, model: provider?.model ?? null, imageModel: provider?.imageModel || null, free: null });
 }

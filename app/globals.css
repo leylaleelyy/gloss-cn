@@ -2314,3 +2314,92 @@ html[data-desktop="true"] .no-scrollbar::-webkit-scrollbar { display: none; }
   content-visibility: auto;
   contain-intrinsic-size: auto 110px;
 }
+
+/* Generated Q&A explanatory illustrations and full-size preview lightbox. */
+.gloss-figure {
+  margin: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+  background: var(--bg-raised);
+}
+[data-theme="night"] .gloss-figure img,
+[data-theme="ink"] .gloss-figure img {
+  filter: brightness(0.92) contrast(1.03);
+}
+.gloss-figure-loading {
+  background: linear-gradient(90deg, var(--bg-sunk) 0%, var(--bg-raised) 50%, var(--bg-sunk) 100%);
+  background-size: 220% 100%;
+  animation: gloss-shimmer 1.6s ease-in-out infinite;
+}
+@keyframes gloss-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gloss-figure-loading { animation: none; }
+}
+.gloss-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgb(14 13 11 / 0.82);
+  backdrop-filter: blur(8px);
+}
+.gloss-lightbox-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: min(92vw, 960px);
+}
+.gloss-lightbox-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+/* Apple Pencil direct stroke preview, floating toolbar, and Scribble ergonomics on iPad. */
+.pencil-stroke-rect {
+  position: fixed;
+  border-radius: 3px;
+  pointer-events: none;
+  will-change: transform;
+}
+.pencil-stroke-rect.is-erase {
+  outline: 1.5px dashed var(--rubric);
+  outline-offset: -1px;
+}
+.pencil-bar {
+  transition: opacity 0.2s var(--ease-out), transform 0.25s var(--ease-out);
+}
+html[data-lens-docked] .pencil-bar {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(12px);
+}
+html[data-pencil="true"] .prose-read {
+  touch-action: pan-y;
+}
+/* Give Apple Pencil Scribble comfortable vertical room for handwriting directly into inputs. */
+html[data-pencil="true"] .composer input,
+html[data-pencil="true"] .lens input,
+html[data-pencil="true"] .gloss form input {
+  min-height: 44px;
+}
+html[data-pencil="true"] .lens textarea {
+  min-height: 52px;
+  padding-top: 10px;
+}
+html[data-pencil="true"] .gloss footer button {
+  min-width: 34px;
+  min-height: 34px;
+}
+.pencil-bar button {
+  touch-action: manipulation;
+}
