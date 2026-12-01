@@ -434,7 +434,15 @@ export const useStore = create<State>((set, get) => ({
         const gs = glosses[duplicate.id];
         if (gs?.length) {
           const byId = new Map((glosses[canonical.id] ?? []).map((g) => [g.id, g]));
-          for (const g of gs) byId.set(g.id, { ...g, articleId: canonical.id });
+          for (const g of gs) {
+            // Re-upload any generated illustrations under the canonical articleId on next sync.
+            const migratedTurns = g.turns.map((t) =>
+              t.images?.length
+                ? { ...t, images: t.images.map(({ assetId: _drop, ...rest }) => rest) }
+                : t
+            );
+            byId.set(g.id, { ...g, articleId: canonical.id, turns: migratedTurns });
+          }
           glosses[canonical.id] = [...byId.values()].sort((a, b) => a.createdAt - b.createdAt);
           delete glosses[duplicate.id];
         }

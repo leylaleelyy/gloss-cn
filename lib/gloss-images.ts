@@ -6,7 +6,7 @@
  * /api/assets when the reader is signed in.
  */
 
-import { googleAuthHeaders } from "./google-auth";
+import { expireGoogleCredential, googleAuthHeaders, initGoogleAuth, useGoogleAuth } from "./google-auth";
 
 const DB = "gloss-images";
 const STORE = "images";
@@ -49,9 +49,21 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
 }
 
 const urls = new Map<string, string>();
+const mimes = new Map<string, string>();
 const inflight = new Map<string, Promise<string | null>>();
+const uploading = new Map<string, Promise<string | null>>();
 
 export const cachedGlossImageUrl = (id: string): string | null => urls.get(id) ?? null;
+export const cachedGlossImageMime = (id: string): string | null => mimes.get(id) ?? null;
+export const glossAssetIdFor = (id: string): string => `gloss-${id}`;
+
+export function extensionForMime(mime?: string | null): string {
+  const clean = (mime || "").split(";")[0].trim().toLowerCase();
+  if (clean === "image/jpeg") return "jpg";
+  if (clean === "image/webp") return "webp";
+  if (clean === "image/gif") return "gif";
+  return "png";
+}
 
 function base64ToBlob(mime: string, base64: string): Blob {
   const binary = atob(base64);
@@ -67,35 +79,98 @@ async function blobToBase64(blob: Blob): Promise<string> {
   return btoa(binary);
 }
 
-/** Shrink large PNGs to crisp WebP/JPEG so IndexedDB and /api/assets stay lean. */
+/** Shrink large images progressively so IndexedDB and /api/assets stay lean and always sync. */
 async function compactImage(blob: Blob, mime: string, base64: string): Promise<{ blob: Blob; mime: string; base64: string }> {
   if (typeof document === "undefined" || (blob.size <= 360_000 && base64.length <= MAX_UPLOAD_BASE64)) {
     return { blob, mime, base64 };
   }
+  const passes: { maxDim: number; type: string; quality: number }[] = [
+    { maxDim: MAX_DIMENSION, type: "image/webp", quality: 0.88 },
+    { maxDim: MAX_DIMENSION, type: "image/jpeg", quality: 0.84 },
+    { maxDim: 1024, type: "image/jpeg", quality: 0.76 },
+    { maxDim: 840, type: "image/jpeg", quality: 0.68 },
+  ];
   try {
     const bitmap = await createImageBitmap(blob);
-    const scale = Math.min(1, MAX_DIMENSION / Math.max(bitmap.width, bitmap.height));
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
+    let best = { blob, mime, base64 };
+    try {
+      for (const pass of passes) {
+        const scale = Math.min(1, pass.maxDim / Math.max(bitmap.width, bitmap.height));
+        const width = Math.max(1, Math.round(bitmap.width * scale));
+        const height = Math.max(1, Math.round(bitmap.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) break;
+        ctx.drawImage(bitmap, 0, 0, width, height);
+        const outBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, pass.type, pass.quality));
+        if (!outBlob) continue;
+        if (outBlob.size < best.blob.size || best.base64.length > MAX_UPLOAD_BASE64) {
+          const outBase64 = await blobToBase64(outBlob);
+          if (outBase64.length < best.base64.length) {
+            best = { blob: outBlob, mime: outBlob.type || pass.type, base64: outBase64 };
+          }
+        }
+        if (best.blob.size <= 360_000 && best.base64.length <= MAX_UPLOAD_BASE64) break;
+        if (best.base64.length <= MAX_UPLOAD_BASE64 && pass.maxDim === MAX_DIMENSION) break;
+      }
+    } finally {
       bitmap.close();
-      return { blob, mime, base64 };
     }
-    ctx.drawImage(bitmap, 0, 0, width, height);
-    bitmap.close();
-    const outBlob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob((b) => (b ? resolve(b) : canvas.toBlob(resolve, "image/jpeg", 0.88)), "image/webp", 0.88);
-    });
-    if (!outBlob || outBlob.size >= blob.size) return { blob, mime, base64 };
-    const outBase64 = await blobToBase64(outBlob);
-    return { blob: outBlob, mime: outBlob.type || "image/jpeg", base64: outBase64 };
+    return best;
   } catch {
     return { blob, mime, base64 };
   }
+}
+
+async function postAsset(articleId: string, id: string, mime: string, base64: string): Promise<string | null> {
+  if (!articleId || !id || !base64 || base64.length > MAX_UPLOAD_BASE64) return null;
+  if (!useGoogleAuth.getState().loaded) initGoogleAuth();
+  const authState = useGoogleAuth.getState();
+  if (!authState.user && !authState.credential) return null;
+  const candidateId = glossAssetIdFor(id);
+  const normalizedMime = /^image\/(png|jpeg|webp|gif)$/.test(mime) ? mime : "image/png";
+  try {
+    const res = await fetch("/api/assets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...googleAuthHeaders() },
+      body: JSON.stringify({ articleId, id: candidateId, mime: normalizedMime, data: base64 }),
+    });
+    if (res.status === 401) {
+      if (useGoogleAuth.getState().user || useGoogleAuth.getState().credential) expireGoogleCredential();
+      return null;
+    }
+    return res.ok ? candidateId : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Upload an existing locally-saved illustration to /api/assets so other devices
+ * receive it. Used by account sync when an image was generated offline or before sign-in.
+ */
+export async function uploadGlossImage(articleId: string, id: string): Promise<string | null> {
+  const key = `${articleId}:${id}`;
+  const pending = uploading.get(key);
+  if (pending) return pending;
+
+  const task = (async () => {
+    const blob = (await tx<Blob>("readonly", (s) => s.get(id))) ?? null;
+    if (!blob) return null;
+    const rawMime = blob.type || mimes.get(id) || "image/png";
+    const rawBase64 = await blobToBase64(blob);
+    const compacted = await compactImage(blob, rawMime, rawBase64);
+    if (compacted.blob !== blob) {
+      await tx("readwrite", (s) => s.put(compacted.blob, id));
+      mimes.set(id, compacted.mime);
+    }
+    return postAsset(articleId, id, compacted.mime, compacted.base64);
+  })().finally(() => uploading.delete(key));
+
+  uploading.set(key, task);
+  return task;
 }
 
 /**
@@ -116,21 +191,19 @@ export async function saveGlossImage(
   if (old) URL.revokeObjectURL(old);
   const url = URL.createObjectURL(compacted.blob);
   urls.set(id, url);
+  mimes.set(id, compacted.mime);
 
-  let assetId: string | undefined;
-  if (compacted.base64.length <= MAX_UPLOAD_BASE64) {
-    const candidateId = `gloss-${id}`;
-    try {
-      const res = await fetch("/api/assets", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...googleAuthHeaders() },
-        body: JSON.stringify({ articleId, id: candidateId, mime: compacted.mime, data: compacted.base64 }),
-      });
-      if (res.ok) assetId = candidateId;
-    } catch {}
-  }
+  const uploaded = await postAsset(articleId, id, compacted.mime, compacted.base64);
+  return { url, ...(uploaded ? { assetId: uploaded } : {}) };
+}
 
-  return { url, assetId };
+/** Read the stored Blob for downloading/sharing with its real MIME type. */
+export async function getGlossImageBlob(articleId: string, id: string, assetId?: string): Promise<Blob | null> {
+  const local = (await tx<Blob>("readonly", (s) => s.get(id))) ?? null;
+  if (local) return local;
+  const resolved = await loadGlossImage(articleId, id, assetId);
+  if (!resolved) return null;
+  return (await tx<Blob>("readonly", (s) => s.get(id))) ?? null;
 }
 
 /** Resolve an illustration's ObjectURL: memory cache, then IndexedDB, then /api/assets. */
@@ -142,9 +215,10 @@ export async function loadGlossImage(articleId: string, id: string, assetId?: st
 
   const task = (async () => {
     let blob = (await tx<Blob>("readonly", (s) => s.get(id))) ?? null;
-    if (!blob && assetId) {
+    if (!blob && articleId) {
+      const targetAsset = assetId || glossAssetIdFor(id);
       try {
-        const res = await fetch(`/api/assets/${encodeURIComponent(articleId)}/${encodeURIComponent(assetId)}`, {
+        const res = await fetch(`/api/assets/${encodeURIComponent(articleId)}/${encodeURIComponent(targetAsset)}`, {
           headers: googleAuthHeaders(),
         });
         if (res.ok) {
@@ -156,6 +230,7 @@ export async function loadGlossImage(articleId: string, id: string, assetId?: st
     if (!blob) return null;
     const url = URL.createObjectURL(blob);
     urls.set(id, url);
+    if (blob.type) mimes.set(id, blob.type);
     return url;
   })().finally(() => inflight.delete(id));
 
@@ -170,6 +245,7 @@ export function forgetGlossImages(ids: string[]) {
       URL.revokeObjectURL(old);
       urls.delete(id);
     }
+    mimes.delete(id);
     void tx("readwrite", (s) => s.delete(id));
   }
 }

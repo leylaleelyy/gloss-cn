@@ -3,7 +3,16 @@ import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { normalizeProvider } from "../lib/provider-config.ts";
-import { IMAGE_PROVIDERS, imageGenerationPayload, imageProvider } from "../lib/image-models.ts";
+import {
+  IMAGE_PROVIDERS,
+  geminiGenerateContentPayload,
+  geminiImageEndpointUrl,
+  geminiPredictPayload,
+  imageGenerationPayload,
+  imageProvider,
+  isGeminiImageApi,
+  matchImageProviderPreset,
+} from "../lib/image-models.ts";
 
 // 1. Unit tests for image provider config & key isolation.
 const chat = normalizeProvider({ baseUrl: "https://api.deepseek.com", model: "deepseek-chat", apiKey: "chat-secret" });
@@ -31,13 +40,45 @@ assert.throws(() => normalizeProvider({ ...chat, imageBaseUrl: "https://example.
 assert.equal("response_format" in imageGenerationPayload("gpt-image-1", "test"), false);
 assert.equal(imageGenerationPayload("dall-e-3", "test").response_format, "b64_json");
 
+// Gemini native API detection, endpoint normalization, and payload helpers.
+assert.equal(isGeminiImageApi("https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash-image"), true);
+assert.equal(isGeminiImageApi("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-3.1-flash-image-preview"), true);
+assert.equal(isGeminiImageApi("https://proxy.example/v1beta", "gemini-3-pro-image"), true);
+assert.equal(isGeminiImageApi("https://proxy.example/v1beta", "imagen-4.0-generate-001"), true);
+assert.equal(isGeminiImageApi("https://api.openai.com/v1", "gpt-image-1"), false);
+assert.equal(isGeminiImageApi("https://openrouter.ai/api/v1", "gemini-2.5-flash-image"), false);
+
+assert.equal(
+  geminiImageEndpointUrl("https://generativelanguage.googleapis.com/v1beta/openai", "models/gemini-2.5-flash-image"),
+  "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent"
+);
+assert.equal(
+  geminiImageEndpointUrl("https://generativelanguage.googleapis.com", "gemini-3.1-flash-image-preview"),
+  "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent"
+);
+assert.equal(
+  geminiImageEndpointUrl("https://generativelanguage.googleapis.com/v1beta", "imagen-4.0-generate-001"),
+  "https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-generate-001:predict"
+);
+assert.equal(matchImageProviderPreset("https://generativelanguage.googleapis.com/v1beta")?.id, "google");
+assert.equal(matchImageProviderPreset("https://generativelanguage.googleapis.com/v1beta/openai")?.id, "google");
+assert.deepEqual(geminiGenerateContentPayload("test").generationConfig.responseModalities, ["TEXT", "IMAGE"]);
+assert.equal(geminiGenerateContentPayload("test", { includeImageConfig: false }).generationConfig.imageConfig, undefined);
+assert.equal(geminiPredictPayload("test").instances[0].prompt, "test");
+assert.ok(IMAGE_PROVIDERS.find((p) => p.id === "google").models.length >= 6, "Google Gemini offers multiple active image models");
+
 // 2. End-to-end integration tests for /api/ask (tool call + force fallback + missing model) and /api/illustrate.
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00]);
 const PNG_B64 = PNG_BYTES.toString("base64");
+const JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+const JPEG_B64 = JPEG_BYTES.toString("base64");
 
 const chatRequests = [];
 const imageRequests = [];
+const geminiRequests = [];
 let rejectFormatOnce = false;
+let rejectGeminiImageConfigOnce = false;
+let geminiUseSnakeCase = false;
 
 const chatMock = createServer(async (req, res) => {
   let raw = "";
@@ -114,12 +155,68 @@ const imageMock = createServer(async (req, res) => {
   return res.end(JSON.stringify({ data: [{ b64_json: PNG_B64 }] }));
 });
 
+const geminiMock = createServer(async (req, res) => {
+  let raw = "";
+  for await (const chunk of req) raw += chunk;
+  const body = raw ? JSON.parse(raw) : {};
+  geminiRequests.push({
+    path: req.url,
+    googKey: req.headers["x-goog-api-key"],
+    auth: req.headers.authorization,
+    body,
+  });
+
+  if (req.url.endsWith(":predict")) {
+    return res.end(JSON.stringify({ predictions: [{ bytesBase64Encoded: JPEG_B64, mimeType: "image/jpeg" }] }));
+  }
+  if (req.url.endsWith(":generateContent")) {
+    if (rejectGeminiImageConfigOnce && body.generationConfig?.imageConfig) {
+      rejectGeminiImageConfigOnce = false;
+      res.statusCode = 400;
+      return res.end(JSON.stringify({ error: { code: 400, message: 'Invalid JSON payload: Unknown name "imageConfig"' } }));
+    }
+    if (geminiUseSnakeCase) {
+      geminiUseSnakeCase = false;
+      return res.end(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ inline_data: { mime_type: "image/jpeg", data: JPEG_B64 } }],
+              },
+            },
+          ],
+        })
+      );
+    }
+    return res.end(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                { thought: true, inlineData: { mimeType: "image/jpeg", data: JPEG_B64 } },
+                { text: "Here is the requested diagram." },
+                { inlineData: { mimeType: "image/png", data: PNG_B64 } },
+              ],
+            },
+          },
+        ],
+      })
+    );
+  }
+  res.statusCode = 404;
+  return res.end(JSON.stringify({ error: { code: 404, message: `Not found: ${req.url}` } }));
+});
+
 chatMock.listen(0, "127.0.0.1");
 imageMock.listen(0, "127.0.0.1");
-await Promise.all([once(chatMock, "listening"), once(imageMock, "listening")]);
+geminiMock.listen(0, "127.0.0.1");
+await Promise.all([once(chatMock, "listening"), once(imageMock, "listening"), once(geminiMock, "listening")]);
 
 const chatUrl = `http://127.0.0.1:${chatMock.address().port}/v1`;
 const imageUrl = `http://127.0.0.1:${imageMock.address().port}/v1`;
+const geminiUrl = `http://127.0.0.1:${geminiMock.address().port}/v1beta`;
 
 const separatedConfig = normalizeProvider({
   baseUrl: chatUrl,
@@ -242,11 +339,67 @@ try {
   assert.equal(resKeyless.status, 200);
   assert.equal(imageRequests.at(-1).auth, undefined, "Keyless independent image provider never leaks chat key");
 
-  console.log("PASS: Q&A image generation (tool call, force fallback, /api/illustrate, separate provider isolation, format retry).");
+  // Test 6: Google Gemini native :generateContent (skips thought image, uses x-goog-api-key, retries without imageConfig).
+  const geminiCfg = normalizeProvider({
+    baseUrl: chatUrl,
+    model: "mock-chat",
+    apiKey: "chat-only-key",
+    imageBaseUrl: geminiUrl,
+    imageApiKey: "gemini-only-key",
+    imageModel: "gemini-3.1-flash-image-preview",
+  });
+  rejectGeminiImageConfigOnce = true;
+  const resGem1 = await post("/api/illustrate", { prompt: "Diagram of chalk sedimentation", caption: "白垩沉积示意图" }, geminiCfg);
+  assert.equal(resGem1.status, 200);
+  const jGem1 = await resGem1.json();
+  assert.equal(jGem1.mime, "image/png", "Picks final non-thought PNG image over intermediate thought JPEG");
+  assert.equal(jGem1.data, PNG_B64);
+  assert.equal(jGem1.model, "gemini-3.1-flash-image-preview");
+  assert.equal(geminiRequests.length, 2, "Retried once after imageConfig 400");
+  assert.equal(geminiRequests[0].path, "/v1beta/models/gemini-3.1-flash-image-preview:generateContent");
+  assert.equal(geminiRequests[0].googKey, "gemini-only-key", "Uses x-goog-api-key header");
+  assert.equal(geminiRequests[0].auth, undefined, "Does not send OpenAI Bearer header to native Gemini endpoint");
+  assert.deepEqual(geminiRequests[1].body.generationConfig, { responseModalities: ["TEXT", "IMAGE"] });
+
+  // Test 7: Gemini snake_case inline_data response + keyless isolation.
+  geminiUseSnakeCase = true;
+  const keylessGeminiCfg = normalizeProvider({ ...geminiCfg, imageApiKey: "" });
+  const resGem2 = await post("/api/illustrate", { prompt: "Geological timeline", caption: "地质年表" }, keylessGeminiCfg);
+  assert.equal(resGem2.status, 200);
+  const jGem2 = await resGem2.json();
+  assert.equal(jGem2.mime, "image/jpeg");
+  assert.equal(jGem2.data, JPEG_B64);
+  assert.equal(geminiRequests.at(-1).googKey, undefined, "Keyless Gemini provider must never leak chat key");
+
+  // Test 8: Gemini Imagen 4 native :predict endpoint.
+  const imagenCfg = normalizeProvider({ ...geminiCfg, imageModel: "imagen-4.0-generate-001" });
+  const resImagen = await post("/api/illustrate", { prompt: "White cliffs of Dover", caption: "多佛白崖" }, imagenCfg);
+  assert.equal(resImagen.status, 200);
+  const jImagen = await resImagen.json();
+  assert.equal(jImagen.mime, "image/jpeg");
+  assert.equal(jImagen.data, JPEG_B64);
+  assert.equal(geminiRequests.at(-1).path, "/v1beta/models/imagen-4.0-generate-001:predict");
+  assert.equal(geminiRequests.at(-1).body.parameters.sampleCount, 1);
+
+  // Test 9: Cover painting (/api/covers) also works via Gemini native :generateContent.
+  const resCover = await post("/api/covers", { id: "gem-cover", scene: "White chalk cliffs above calm sea", topic: "science" }, geminiCfg);
+  assert.equal(resCover.status, 200);
+  assert.equal(geminiRequests.at(-1).path, "/v1beta/models/gemini-3.1-flash-image-preview:generateContent");
+
+  console.log("PASS: Q&A image generation (OpenAI + Gemini native generateContent/predict, tool call, force fallback, /api/illustrate, /api/covers, key isolation, retries).");
 } finally {
   app.kill("SIGTERM");
-  if (app.exitCode === null) await once(app, "exit");
+  if (app.exitCode !== null) {
+    /* already exited */
+  } else {
+    await once(app, "exit");
+  }
   chatMock.closeAllConnections();
   imageMock.closeAllConnections();
-  await Promise.all([new Promise((r) => chatMock.close(r)), new Promise((r) => imageMock.close(r))]);
+  geminiMock.closeAllConnections();
+  await Promise.all([
+    new Promise((r) => chatMock.close(r)),
+    new Promise((r) => imageMock.close(r)),
+    new Promise((r) => geminiMock.close(r)),
+  ]);
 }

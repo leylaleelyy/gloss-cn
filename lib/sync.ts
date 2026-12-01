@@ -23,6 +23,7 @@
 import { flushDocMigrations, forgetDoc, loadDoc, saveDoc, useStore, type RemoteChanges } from "./store";
 import type { Article } from "./article";
 import { forgetCover } from "./covers";
+import { uploadGlossImage } from "./gloss-images";
 import { setSyncStatus } from "./sync-status";
 import { applyRemoteLearning, hydrateLearning, useLearning } from "./learning-store";
 import { expireGoogleCredential, googleAuthHeaders } from "./google-auth";
@@ -185,10 +186,39 @@ export function startSync(userId: string) {
   let chain: Promise<unknown> = Promise.resolve();
   const serial = (fn: () => Promise<void>) => (chain = chain.then(() => (stopped ? undefined : fn())).catch(() => {}));
 
+  async function ensureGlossImagesUploaded() {
+    const st = useStore.getState();
+    for (const [aid, list] of Object.entries(st.glosses)) {
+      for (const g of list) {
+        if (g.turns.some((t) => t.streaming || t.generatingImage)) continue;
+        const missing = g.turns.flatMap((t) => (t.images ?? []).filter((img) => !img.assetId));
+        if (!missing.length) continue;
+        const uploaded = new Map<string, string>();
+        for (const img of missing) {
+          const assetId = await uploadGlossImage(aid, img.id);
+          if (assetId) uploaded.set(img.id, assetId);
+        }
+        if (!uploaded.size) continue;
+        useStore.getState().updateGloss(aid, g.id, (cur) => ({
+          ...cur,
+          turns: cur.turns.map((t) =>
+            t.images?.some((img) => uploaded.has(img.id))
+              ? {
+                  ...t,
+                  images: t.images.map((img) => (uploaded.has(img.id) ? { ...img, assetId: uploaded.get(img.id) } : img)),
+                }
+              : t
+          ),
+        }));
+      }
+    }
+  }
+
   async function push() {
     setSyncStatus("syncing");
     let deletionsApproved = false;
     try {
+    await ensureGlossImagesUploaded();
     const { entities, busy } = snapshot();
     const learningUnavailable = Boolean(useLearning.getState().error);
     const pendingDeletes = pendingArticleDeletions();

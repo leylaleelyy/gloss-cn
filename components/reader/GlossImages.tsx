@@ -2,11 +2,29 @@
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Download, Expand, ImageIcon, Sparkles, X } from "lucide-react";
+import { Check, Cloud, Download, Expand, ImageIcon, RotateCw, Sparkles, X, ZoomIn, ZoomOut } from "lucide-react";
 import { openKeyMenu } from "@/lib/ask";
-import { cachedGlossImageUrl, loadGlossImage } from "@/lib/gloss-images";
+import {
+  cachedGlossImageMime,
+  cachedGlossImageUrl,
+  extensionForMime,
+  getGlossImageBlob,
+  loadGlossImage,
+} from "@/lib/gloss-images";
+import { useGoogleAuth } from "@/lib/google-auth";
 import type { GlossImage } from "@/lib/models";
+import { useSyncStatus } from "@/lib/sync-status";
 import { useI18n } from "@/lib/ui-lang";
+
+function fileNameFor(image: GlossImage, mime?: string | null): string {
+  const ext = extensionForMime(mime);
+  const raw = (image.caption || "")
+    .replace(/[\\/:*?"<>|\r\n]+/g, " ")
+    .replace(/\s+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 42);
+  return `${raw || `gloss-${image.id}`}.${ext}`;
+}
 
 function FigureItem({
   articleId,
@@ -18,9 +36,14 @@ function FigureItem({
   compact?: boolean;
 }) {
   const { t } = useI18n();
+  const userSub = useGoogleAuth((s) => s.user?.sub ?? "");
+  const syncAt = useSyncStatus((s) => s.at);
   const [url, setUrl] = useState<string | null>(() => cachedGlossImageUrl(image.id));
   const [missing, setMissing] = useState(false);
   const [open, setOpen] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -30,6 +53,7 @@ function FigureItem({
       setMissing(false);
       return;
     }
+    setMissing(false);
     void loadGlossImage(articleId, image.id, image.assetId).then((resolved) => {
       if (cancelled) return;
       if (resolved) {
@@ -42,34 +66,89 @@ function FigureItem({
     return () => {
       cancelled = true;
     };
-  }, [articleId, image.id, image.assetId]);
+  }, [articleId, image.id, image.assetId, userSub, syncAt, retryCount]);
 
   useEffect(() => {
     if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
         setOpen(false);
+        setZoomed(false);
+      } else if (e.key === "+" || e.key === "=") {
+        e.stopPropagation();
+        setZoomed(true);
+      } else if (e.key === "-" || e.key === "0") {
+        e.stopPropagation();
+        setZoomed(false);
       }
     };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey, true);
+    };
   }, [open]);
 
-  const downloadImage = (e: React.MouseEvent) => {
+  const markSaved = () => {
+    setSaved(true);
+    window.setTimeout(() => setSaved(false), 1800);
+  };
+
+  const downloadImage = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!url) return;
+    const blob = await getGlossImageBlob(articleId, image.id, image.assetId);
+    const mime = blob?.type || cachedGlossImageMime(image.id) || "image/png";
+    const filename = fileNameFor(image, mime);
+
+    // On iPad/iOS touch browsers, Web Share with files opens the native sheet ("Save Image" to Photos).
+    const isTouch = typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
+    if (isTouch && blob && typeof navigator !== "undefined" && typeof navigator.share === "function" && typeof File !== "undefined") {
+      try {
+        const file = new File([blob], filename, { type: mime });
+        if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: image.caption || filename });
+          markSaved();
+          return;
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+      }
+    }
+
+    const href = blob ? URL.createObjectURL(blob) : url;
     const a = document.createElement("a");
-    a.href = url;
-    a.download = `gloss-${image.id}.png`;
+    a.href = href;
+    a.download = filename;
+    a.rel = "noopener";
+    document.body.appendChild(a);
     a.click();
+    a.remove();
+    if (blob) window.setTimeout(() => URL.revokeObjectURL(href), 1500);
+    markSaved();
   };
 
   if (missing) {
     return (
-      <figure className="gloss-figure flex items-center gap-2 px-3 py-2.5 text-[12px] text-ink-3">
-        <ImageIcon size={14} className="shrink-0 text-ink-4" aria-hidden />
-        <span>{image.caption || t("gloss.imageUnavailable")}</span>
+      <figure className="gloss-figure flex items-center justify-between gap-2 px-3 py-2.5 text-[12px] text-ink-3">
+        <span className="flex min-w-0 items-center gap-2">
+          <ImageIcon size={14} className="shrink-0 text-ink-4" aria-hidden />
+          <span className="truncate">{image.caption || t("gloss.imageUnavailable")}</span>
+        </span>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setRetryCount((n) => n + 1);
+          }}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rule px-2 py-0.5 text-[11px] text-ink-2 transition-colors hover:bg-sunk hover:text-ink"
+        >
+          <RotateCw size={11} aria-hidden />
+          {t("gloss.imageRetry")}
+        </button>
       </figure>
     );
   }
@@ -82,10 +161,11 @@ function FigureItem({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
+              setZoomed(false);
               setOpen(true);
             }}
             aria-label={t("gloss.imageZoom")}
-            className="relative block w-full overflow-hidden bg-sunk/40 text-left focus-visible:outline-none"
+            className="relative block w-full cursor-zoom-in overflow-hidden bg-sunk/40 text-left focus-visible:outline-none"
           >
             <img
               src={url}
@@ -97,28 +177,52 @@ function FigureItem({
             />
             <span
               aria-hidden
-              className="pointer-events-none absolute right-2 top-2 grid size-7 place-items-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/fig:opacity-100"
+              className="pointer-events-none absolute right-2 top-2 inline-flex h-7 items-center gap-1 rounded-full bg-black/55 px-2.5 text-[11px] font-medium text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/fig:opacity-100 [@media(hover:none)]:opacity-90"
             >
-              <Expand size={13} />
+              <Expand size={12} />
+              <span>{t("gloss.imageZoom")}</span>
             </span>
           </button>
         ) : (
           <div className="gloss-figure-loading aspect-square w-full" aria-hidden />
         )}
-        {image.caption && (
-          <figcaption className="flex items-start justify-between gap-2 border-t border-rule px-2.5 py-1.5 text-[12px] leading-snug text-ink-3">
-            <span className="min-w-0 flex-1">{image.caption}</span>
-            {url && (
-              <button
-                type="button"
-                onClick={downloadImage}
-                aria-label={t("gloss.imageDownload")}
-                data-tip={t("gloss.imageDownload")}
-                className="-mr-1 grid size-5 shrink-0 place-items-center rounded text-ink-4 transition-colors hover:bg-sunk hover:text-ink"
-              >
-                <Download size={12} />
-              </button>
-            )}
+        {(image.caption || url) && (
+          <figcaption className="flex items-center justify-between gap-2 border-t border-rule px-2.5 py-1.5 text-[12px] leading-snug text-ink-3">
+            <span className="min-w-0 flex-1 truncate">{image.caption || image.model || t("gloss.hasImage")}</span>
+            <span className="flex shrink-0 items-center gap-1">
+              {image.assetId && (
+                <span title="Synced" aria-hidden className="grid size-5 place-items-center text-ink-4/80">
+                  <Cloud size={11} />
+                </span>
+              )}
+              {url && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setZoomed(false);
+                    setOpen(true);
+                  }}
+                  aria-label={t("gloss.imageZoom")}
+                  data-tip={t("gloss.imageZoom")}
+                  className="grid size-6 shrink-0 place-items-center rounded text-ink-4 transition-colors hover:bg-sunk hover:text-ink"
+                >
+                  <Expand size={12} />
+                </button>
+              )}
+              {url && (
+                <button
+                  type="button"
+                  onClick={downloadImage}
+                  aria-label={t("gloss.imageDownload")}
+                  data-tip={saved ? t("gloss.imageSaved") : t("gloss.imageDownload")}
+                  className="-mr-1 inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-ink-3 transition-colors hover:bg-sunk hover:text-ink"
+                >
+                  {saved ? <Check size={12} className="text-emerald-600 dark:text-emerald-400" /> : <Download size={12} />}
+                  <span>{saved ? t("gloss.imageSaved") : t("gloss.imageDownload")}</span>
+                </button>
+              )}
+            </span>
           </figcaption>
         )}
       </figure>
@@ -132,36 +236,60 @@ function FigureItem({
             aria-modal="true"
             aria-label={image.caption || t("gloss.imageZoom")}
             className="gloss-lightbox"
-            onClick={() => setOpen(false)}
+            onClick={() => {
+              setOpen(false);
+              setZoomed(false);
+            }}
           >
             <div className="gloss-lightbox-inner" onClick={(e) => e.stopPropagation()}>
               <div className="gloss-lightbox-bar">
-                <span className="min-w-0 flex-1 truncate text-[13px] text-white/85">
-                  {image.caption || ""}
-                  {image.model && <span className="ml-2 text-[11.5px] text-white/50">{image.model}</span>}
+                <span className="min-w-0 flex-1 truncate text-[13px] text-white/90">
+                  {image.caption || t("gloss.hasImage")}
+                  {image.model && <span className="ml-2 text-[11.5px] text-white/55">{image.model}</span>}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setZoomed((z) => !z)}
+                  aria-label={zoomed ? t("gloss.imageZoomOut") : t("gloss.imageZoomIn")}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/12 px-3 text-[12px] font-medium text-white transition-colors hover:bg-white/22"
+                >
+                  {zoomed ? <ZoomOut size={14} /> : <ZoomIn size={14} />}
+                  <span className="hidden sm:inline">{zoomed ? t("gloss.imageZoomOut") : t("gloss.imageZoomIn")}</span>
+                </button>
                 <button
                   type="button"
                   onClick={downloadImage}
                   aria-label={t("gloss.imageDownload")}
-                  className="grid size-8 place-items-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/12 px-3 text-[12px] font-medium text-white transition-colors hover:bg-white/22"
                 >
-                  <Download size={15} />
+                  {saved ? <Check size={14} /> : <Download size={14} />}
+                  <span>{saved ? t("gloss.imageSaved") : t("gloss.imageDownload")}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setOpen(false)}
+                  onClick={() => {
+                    setOpen(false);
+                    setZoomed(false);
+                  }}
                   aria-label={t("gloss.imageClose")}
-                  className="grid size-8 place-items-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
+                  className="grid size-8 place-items-center rounded-full bg-white/12 text-white transition-colors hover:bg-white/22"
                 >
                   <X size={16} />
                 </button>
               </div>
-              <img
-                src={url}
-                alt={image.caption || image.prompt}
-                className="max-h-[calc(100dvh-110px)] max-w-[min(92vw,960px)] rounded-xl object-contain shadow-2xl"
-              />
+              <div className={`gloss-lightbox-stage ${zoomed ? "is-zoomed" : ""}`}>
+                <img
+                  src={url}
+                  alt={image.caption || image.prompt}
+                  onClick={() => setZoomed((z) => !z)}
+                  className={
+                    zoomed
+                      ? "max-w-none cursor-zoom-out rounded-xl shadow-2xl"
+                      : "max-h-[calc(100dvh-110px)] max-w-[min(94vw,1120px)] cursor-zoom-in rounded-xl object-contain shadow-2xl"
+                  }
+                  style={zoomed ? { width: "min(180vw, 1800px)", height: "auto" } : undefined}
+                />
+              </div>
             </div>
           </div>,
           document.body

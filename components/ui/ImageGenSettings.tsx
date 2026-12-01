@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CUSTOM_IMAGE_MODEL_HINTS, findImageModelOption, IMAGE_PROVIDERS, isKnownNonImageChatProvider } from "@/lib/image-models";
+import { CUSTOM_IMAGE_MODEL_HINTS, findImageModelOption, IMAGE_PROVIDERS, isKnownNonImageChatProvider, matchImageProviderPreset } from "@/lib/image-models";
 import type { ProviderConfig } from "@/lib/provider-config";
 
 const control = "mt-1 h-10 w-full min-w-0 rounded-lg border border-rule bg-bg px-2 text-[13px] text-ink";
@@ -9,9 +9,9 @@ const control = "mt-1 h-10 w-full min-w-0 rounded-lg border border-rule bg-bg px
 export function ImageGenSettings({ value, onChange }: { value: ProviderConfig; onChange: (config: ProviderConfig) => void }) {
   const [customProvider, setCustomProvider] = useState(false);
   const [customModel, setCustomModel] = useState(false);
-  const provider = IMAGE_PROVIDERS.find((p) => p.baseUrl === value.imageBaseUrl);
+  const provider = matchImageProviderPreset(value.imageBaseUrl);
   const selected = customProvider ? "custom" : provider?.id ?? (value.imageBaseUrl ? "custom" : "shared");
-  const sharedPreset = IMAGE_PROVIDERS.find((p) => p.baseUrl === value.baseUrl);
+  const sharedPreset = matchImageProviderPreset(value.baseUrl);
   const activePreset = selected === "shared" ? sharedPreset : provider;
   const groups = activePreset ? [{ label: activePreset.label, models: activePreset.models }] : IMAGE_PROVIDERS;
   const knownModel = groups.some((group) => group.models.some((m) => m.id === value.imageModel));
@@ -126,7 +126,7 @@ export function ImageGenSettings({ value, onChange }: { value: ProviderConfig; o
               aria-label="Custom image model ID"
               className={control}
               value={value.imageModel}
-              placeholder="例如 gpt-image-1 / Qwen/Qwen-Image / dall-e-3"
+              placeholder="例如 gemini-2.5-flash-image / gemini-3.1-flash-image-preview / gpt-image-1"
               autoComplete="off"
               spellCheck={false}
               onChange={(event) => onChange({ ...value, imageModel: event.target.value })}
@@ -157,7 +157,7 @@ export function ImageGenSettings({ value, onChange }: { value: ProviderConfig; o
       )}
 
       <p className="mt-2 text-[11px] leading-relaxed text-ink-3">
-        支持标准 OpenAI <code className="font-mono">/images/generations</code> 接口；问答配图推荐使用 <strong>GPT Image 1</strong>（英文/综合）或 <strong>Qwen Image</strong>（中文标注）。独立生图服务使用独立密钥。
+        自动兼容 Google Gemini 原生 <code className="font-mono">generateContent</code> / <code className="font-mono">predict</code> 与标准 OpenAI <code className="font-mono">/images/generations</code> 接口；推荐 <strong>Gemini 2.5 / 3.1 Flash Image</strong>、<strong>GPT Image 1</strong> 或 <strong>Qwen Image</strong>。独立生图服务使用独立密钥。
       </p>
       {selected === "custom" && !value.imageBaseUrl.trim() && (
         <p role="alert" className="mt-1 text-[11px] text-rubric-text">

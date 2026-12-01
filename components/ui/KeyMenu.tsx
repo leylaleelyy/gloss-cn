@@ -11,6 +11,7 @@ import { useI18n } from "@/lib/ui-lang";
 const PRESETS = [
   { id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com", model: "deepseek-flash" },
   { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4.1-mini" },
+  { id: "google", label: "Google · Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash" },
 ];
 const presetFor = (config: ProviderConfig) => PRESETS.find((preset) =>
   config.baseUrl.replace(/\/+$/, "") === preset.baseUrl ||
