@@ -126,6 +126,7 @@ try {
 
   // Emulate iPad Air landscape with touch screen.
   await send("Emulation.setDeviceMetricsOverride", { width: 1180, height: 820, deviceScaleFactor: 2, mobile: true });
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   await send("Page.navigate", { url: baseUrl + "/read/on-a-piece-of-chalk" });
   await until(`document.querySelectorAll('.prose-read .blk[data-type="p"] .blk-text').length > 10`);
@@ -141,6 +142,27 @@ try {
   assert.equal(await evaluate(`document.documentElement.dataset.pencil`), "true");
   assert.ok((await evaluate(`document.querySelector('.composer input').getBoundingClientRect().height`)) >= 44, "Scribble input height >= 44px");
 
+  // Verify PencilBar never overlaps Composer on landscape OR portrait iPad (even with Highlight inks expanded).
+  for (const [w, h] of [[1180, 820], [744, 1133]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 2, mobile: true });
+    await sleep(150);
+    const gap = await evaluate(`(() => {
+      const pb = document.querySelector('.pencil-bar').getBoundingClientRect();
+      const cf = document.querySelector('.composer form').getBoundingClientRect();
+      return { pbBottom: pb.bottom, cfTop: cf.top, diff: cf.top - pb.bottom };
+    })()`);
+    assert.ok(gap.diff >= 6, `PencilBar must sit cleanly above Composer on ${w}x${h}: ${JSON.stringify(gap)}`);
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1180, height: 820, deviceScaleFactor: 2, mobile: true });
+  await sleep(150);
+
+  // Focusing Composer hides PencilBar so keyboard docking never collides with it.
+  await evaluate(`document.querySelector('.composer input').focus()`);
+  await until(`document.documentElement.dataset.composerFocused === 'true'`);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.pencil-bar')).opacity`), "0", "PencilBar hides while Composer is focused");
+  await evaluate(`document.querySelector('.composer input').blur()`);
+  await until(`!document.documentElement.dataset.composerFocused`);
+
   // Locate a visible paragraph line to drag across with Apple Pencil.
   const strokeCoords = await evaluate(`(() => {
     const p = Array.from(document.querySelectorAll('.prose-read .blk[data-type="p"] .blk-text')).find(el => {
@@ -151,7 +173,8 @@ try {
     return { x1: r.left + 12, y1: r.top + 14, x2: r.left + Math.min(260, r.width - 12), y2: r.top + 14 };
   })()`);
 
-  // Test 1: Direct Pencil drag in Select mode floats Lens right beside text (NOT docked at bottom).
+  // Test 1: Direct Pencil drag in Select mode floats Lens right beside text (NOT docked at bottom)
+  // and exposes all actions directly (no hidden More menu).
   await evaluate(`(() => {
     const target = document.elementFromPoint(${strokeCoords.x1}, ${strokeCoords.y1});
     target.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 7, pointerType: 'pen', button: 0, clientX: ${strokeCoords.x1}, clientY: ${strokeCoords.y1}, bubbles: true }));
@@ -160,6 +183,16 @@ try {
   })()`);
   await until(`!!document.querySelector('.lens')`);
   assert.equal(await evaluate(`document.documentElement.hasAttribute('data-lens-docked')`), false, "Pencil selection floats Lens beside passage instead of docking at bottom");
+  for (const label of ["Explain", "Dictionary", "Analyze", "Illustrate", "Fact-check", "Related", "Counterpoint", "Note"]) {
+    assert.ok(await evaluate(`document.querySelector('.lens').textContent.includes(${JSON.stringify(label)})`), `Lens exposes ${label} directly without collapsing`);
+  }
+  assert.equal(await evaluate(`!!document.querySelector('.lens [aria-label="More actions"]')`), false, "Wide screen does not collapse actions into More menu");
+
+  // Narrow screen (< 720px) collapses extra actions back into More menu.
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await until(`!!document.querySelector('.lens [aria-label="More actions"]')`);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1180, height: 820, deviceScaleFactor: 2, mobile: true });
+  await until(`!document.querySelector('.lens [aria-label="More actions"]')`);
 
   // Test 2: Palm touch outside Lens does NOT dismiss Lens.
   await evaluate(`document.body.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', width: 56, height: 52, clientX: 40, clientY: 400, bubbles: true }))`);
@@ -170,10 +203,12 @@ try {
   await evaluate(`document.body.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'pen', clientX: 40, clientY: 400, bubbles: true }))`);
   await until(`!document.querySelector('.lens')`);
 
-  // Test 3: Instant Highlighter mode + green color + Undo.
+  // Test 3: Instant Highlighter mode works even while Composer is focused (prevents mid-stroke jump, then blurs cleanly).
   await evaluate(`document.querySelector('.pencil-bar button[aria-label="Highlight"]').click()`);
   await until(`!!document.querySelector('.pencil-bar [aria-label="Highlight in Green"]')`);
   await evaluate(`document.querySelector('.pencil-bar [aria-label="Highlight in Green"]').click()`);
+  await evaluate(`document.querySelector('.composer input').focus()`);
+  await until(`document.documentElement.dataset.composerFocused === 'true'`);
   await evaluate(`(() => {
     const target = document.elementFromPoint(${strokeCoords.x1}, ${strokeCoords.y1});
     target.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 8, pointerType: 'pen', button: 0, clientX: ${strokeCoords.x1}, clientY: ${strokeCoords.y1}, bubbles: true }));
@@ -182,6 +217,8 @@ try {
   })()`);
   await until(`document.querySelectorAll('.prose-read .m-hl[data-c="green"]').length > 0`);
   assert.equal(await evaluate(`!!document.querySelector('.lens')`), false, "Instant highlight does not interrupt with Lens popup");
+  assert.equal(await evaluate(`document.activeElement === document.querySelector('.composer input')`), false, "Composer blurs cleanly after Pencil stroke completes");
+  assert.ok(await evaluate(`document.querySelector('[role="status"]').textContent.includes('Add a note')`), "Highlight toast offers 1-tap Add a note");
 
   // Test 4: Eraser mode removes the highlight and Undo restores it.
   await evaluate(`document.querySelector('.pencil-bar button[aria-label="Erase"]').click()`);

@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { anchorToRange, blockEl } from "@/lib/anchor";
 import { useStore, type Gloss, type Highlight } from "@/lib/store";
 import { GlossCard } from "./GlossCard";
@@ -25,18 +25,39 @@ function MarginImpl({
   articleEl,
   gutter,
   onOpenNote,
+  windowRange,
+  blockOrder,
 }: {
   glosses: Gloss[];
   notes: Highlight[];
   articleEl: HTMLElement | null;
   gutter: number;
   onOpenNote: (h: Highlight) => void;
+  windowRange?: { start: number; end: number };
+  blockOrder?: Map<string, number>;
 }) {
+  const shownGlosses = useMemo(() => {
+    if (!windowRange || !blockOrder) return glosses;
+    return glosses.filter((g) => {
+      const bid = g.anchor?.start.b ?? g.at;
+      const idx = bid ? blockOrder.get(bid) : undefined;
+      return idx !== undefined && idx >= windowRange.start && idx < windowRange.end;
+    });
+  }, [glosses, windowRange, blockOrder]);
+
+  const shownNotes = useMemo(() => {
+    if (!windowRange || !blockOrder) return notes;
+    return notes.filter((h) => {
+      const idx = blockOrder.get(h.anchor.start.b);
+      return idx !== undefined && idx >= windowRange.start && idx < windowRange.end;
+    });
+  }, [notes, windowRange, blockOrder]);
+
   const colRef = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<string, HTMLElement>());
   const activeGloss = useStore((s) => s.activeGloss);
   const activeHighlight = useStore((s) => s.activeHighlight);
-  const active = activeGloss ?? (activeHighlight && notes.some((h) => h.id === activeHighlight) ? activeHighlight : null);
+  const active = activeGloss ?? (activeHighlight && shownNotes.some((h) => h.id === activeHighlight) ? activeHighlight : null);
   const hover = useStore((s) => s.hoverGloss);
   const entering = useStore((s) => s.enteringGloss);
   const enteringNote = useStore((s) => s.enteringHighlight);
@@ -56,7 +77,7 @@ function MarginImpl({
     if (!col) return;
     const base = col.getBoundingClientRect().top;
     const items: MarginItem[] = [];
-    for (const g of glosses) {
+    for (const g of shownGlosses) {
       let desired = 0;
       let anchorY = 0;
       if (g.anchor) {
@@ -73,7 +94,7 @@ function MarginImpl({
       }
       items.push({ id: g.id, desired, anchorY, h: cards.current.get(g.id)?.offsetHeight ?? 64, created: g.createdAt, mini: false, group: anchorGroup(g) });
     }
-    for (const h of notes) {
+    for (const h of shownNotes) {
       const rects = anchorToRange(h.anchor)?.getClientRects();
       const r = rects && rects.length ? rects[0] : null;
       if (!r) continue;
@@ -82,7 +103,7 @@ function MarginImpl({
     items.sort((a, b) => a.desired - b.desired || a.created - b.created);
     // Crowding is read from where the passages are, not from card sizes, so it never oscillates.
     const mini: Record<string, boolean> = {};
-    const isNote = new Set(notes.map((h) => h.id));
+    const isNote = new Set(shownNotes.map((h) => h.id));
     items.forEach((it, i) => {
       const near = (j: number) => j >= 0 && j < items.length && Math.abs(items[j].desired - it.desired) < CROWD;
       it.mini = it.id !== active && !isNote.has(it.id) && (near(i - 1) || near(i + 1));
@@ -106,7 +127,7 @@ function MarginImpl({
       const sameMini = Object.keys(mini).length === Object.keys(prev.mini).length && Object.entries(mini).every(([k, v]) => prev.mini[k] === v);
       return same && sameMini ? prev : { tops, anchors, mini, height, hintTop };
     });
-  }, [glosses, notes, active, articleEl]);
+  }, [shownGlosses, shownNotes, active, articleEl, windowRange?.start, windowRange?.end]);
 
   const schedule = useCallback(() => {
     cancelAnimationFrame(raf.current);
@@ -175,7 +196,7 @@ function MarginImpl({
         })}
       </svg>
 
-      {glosses.map((g) => (
+      {shownGlosses.map((g) => (
         <GlossCard
           key={g.id}
           ref={bindCard(g.id)}
@@ -191,7 +212,7 @@ function MarginImpl({
         />
       ))}
 
-      {notes.map((h) => (
+      {shownNotes.map((h) => (
         <NoteCard
           key={h.id}
           ref={bindCard(h.id)}

@@ -210,7 +210,7 @@ export function GlossImages({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                openKeyMenu();
+                openKeyMenu("image");
               }}
               className="mt-1.5 inline-flex h-7 items-center rounded-full bg-ink px-3 text-[11.5px] font-medium text-bg transition-transform active:scale-[0.97]"
             >

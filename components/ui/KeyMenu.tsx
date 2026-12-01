@@ -22,24 +22,41 @@ export function KeyMenu() {
   const { t } = useI18n();
   const [config, setConfig] = useState<ProviderConfig>(EMPTY_PROVIDER);
   const [appModel, setAppModel] = useState<string | null>(null);
+  const [focusSection, setFocusSection] = useState<"image" | "vision" | null>(null);
   useEffect(() => {
     setConfig(readProvider());
     fetch("/api/key").then((response) => response.json()).then((data) => setAppModel(data.model || null)).catch(() => {});
+    const onOpen = (e: Event) => {
+      const detail = (e as CustomEvent<{ section?: "image" | "vision" }>).detail;
+      setFocusSection(detail?.section ?? null);
+    };
+    window.addEventListener("gloss:key", onOpen);
+    return () => window.removeEventListener("gloss:key", onOpen);
   }, []);
   return (
     <Popover label={t("key.settings")} tip={t("key.provider")} width={360} panelClass="provider-popover" triggerClass={barBtn} openOn="gloss:key"
       trigger={<><KeyRound size={18} strokeWidth={1.8} aria-hidden /><span className="toolbar-label">{t("key.settings")}</span></>}>
-      {(close) => <ProviderPanel current={config} appModel={appModel} onSave={setConfig} close={close} />}
+      {(close) => <ProviderPanel current={config} appModel={appModel} focusSection={focusSection} onSave={setConfig} close={() => { setFocusSection(null); close(); }} />}
     </Popover>
   );
 }
 
-function ProviderPanel({ current, appModel, onSave, close }: { appModel: string | null; current: ProviderConfig; onSave: (config: ProviderConfig) => void; close: () => void }) {
+function ProviderPanel({ current, appModel, focusSection, onSave, close }: { appModel: string | null; current: ProviderConfig; focusSection: "image" | "vision" | null; onSave: (config: ProviderConfig) => void; close: () => void }) {
   const { t } = useI18n();
   const panelRef = useRef<HTMLDivElement>(null);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
   const validFields = () => Array.from(panelRef.current?.querySelectorAll<HTMLInputElement>("input[required]") ?? []).every(input => input.reportValidity());
   const [draft, setDraft] = useState<ProviderConfig>(() => initialDraft(current));
   const [selected, setSelected] = useState(() => presetFor(current));
+  useEffect(() => {
+    if (!focusSection) return;
+    if (detailsRef.current) detailsRef.current.open = true;
+    if (focusSection === "image") {
+      requestAnimationFrame(() => {
+        panelRef.current?.querySelector("#gloss-image-gen-settings")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      });
+    }
+  }, [focusSection]);
   const choose = (id: string) => {
     const preset = PRESETS.find((item) => item.id === id);
     setSelected(id);
@@ -98,7 +115,7 @@ function ProviderPanel({ current, appModel, onSave, close }: { appModel: string 
         {field("baseUrl", "API base URL", "https://your-provider.example/v1")}
         {field("model", "Chat model", "Exact model ID")}
       </>}
-      <details className="mt-3 text-[12px] text-ink-2">
+      <details ref={detailsRef} open={focusSection !== null} className="mt-3 text-[12px] text-ink-2">
         <summary className="cursor-pointer">{t("key.advanced")}</summary>
         {selected !== "custom" && field("model", "Chat model", "Exact model ID")}
         <VisionSettings key={`v-${selected}`} value={draft} onChange={config => { setDraft(config); setMessage(""); }} />

@@ -8,7 +8,7 @@ import { anchorToRange, selectionToAnchor } from "@/lib/anchor";
 import { startGloss } from "@/lib/ask";
 import { uid, useStore, type Anchor } from "@/lib/store";
 import { actionHint, actionLabel, useI18n } from "@/lib/ui-lang";
-import { useReader } from "./context";
+import { useMedia, useReader } from "./context";
 import { IllustrateSwitch } from "./IllustrateSwitch";
 import { WebSwitch } from "./WebSwitch";
 
@@ -60,6 +60,7 @@ export function Lens({
   pencilSelection?: PencilSelection | null;
 }) {
   const { ix } = useReader();
+  const wideToolbar = useMedia("(min-width: 720px)", true);
   const { lang, t } = useI18n();
   const [lens, setLens] = useState<LensState | null>(null);
   const [pos, setPos] = useState<{ x: number; y: number; below: boolean; arrow: number; docked: boolean } | null>(null);
@@ -119,7 +120,7 @@ export function Lens({
       if (a) {
         setLens({ anchor: a, mode: "actions" });
         setUI({ activeHighlight: null });
-      } else if (lensRef.current && !lensRef.current.highlightId) {
+      } else if (lensRef.current && !lensRef.current.highlightId && !lensRef.current.fromPencil) {
         setLens(null);
         setPos(null);
       }
@@ -346,6 +347,7 @@ export function Lens({
   const short = isShortSelection(lens.anchor.quote);
   const primary: Action[] = ["explain", "define", "simplify"];
   const more: Action[] = ["illustrate", "check", "connect", "counter"];
+  const shownActions: Action[] = wideToolbar ? [...primary, ...more] : primary;
   const existing = lens.highlightId ? useStore.getState().highlights[ix.article.id]?.find((h) => h.id === lens.highlightId) : undefined;
   const markerColor = MARKERS.find((m) => m.key === marker)?.color;
 
@@ -376,7 +378,6 @@ export function Lens({
   };
 
   const style = pos ? { left: pos.x, top: pos.y } : { left: -9999, top: -9999 };
-  // Captions and the menu open on the side away from the text.
   const outside = pos?.below ? "top-[calc(100%+8px)]" : "bottom-[calc(100%+8px)]";
   const starters = STARTERS[lang][short ? "word" : "passage"];
 
@@ -448,7 +449,7 @@ export function Lens({
             </div>
           </form>
         ) : lens.mode === "actions" ? (
-          <div className="selection-actions no-scrollbar flex max-w-[calc(100vw-24px)] items-center gap-0.5 overflow-x-auto">
+          <div className="selection-actions flex max-w-[min(780px,calc(100vw-24px))] flex-wrap items-center justify-center gap-0.5">
             <button
               type="button"
               onClick={() => toAsk("")}
@@ -459,25 +460,27 @@ export function Lens({
               <span className="lens-caret" aria-hidden />
             </button>
             <span className="mx-[3px] h-4 w-px shrink-0 bg-lens-mute/30" aria-hidden />
-            {primary.map((a) => {
+            {shownActions.map((a) => {
               const Icon = ICONS[a]!;
               return (
-                <button key={a} type="button" onClick={() => run(a)} {...tipProps(actionLabel(lang, a), actionHint(lang, a))} className="lens-btn group gap-1.5 pl-2.5 pr-3">
+                <button key={a} type="button" onClick={() => run(a)} {...tipProps(actionLabel(lang, a), actionHint(lang, a))} className="lens-btn group gap-1.5 px-2.5">
                   <Icon size={15} strokeWidth={1.9} className="text-lens-mute transition-colors group-hover:text-lens-fg" aria-hidden />
                   {actionLabel(lang, a)}
                 </button>
               );
             })}
-            <button
-              type="button"
-              aria-label={t("lens.moreAria")}
-              aria-expanded={menu}
-              onClick={() => setMenu((v) => !v)}
-              {...tipProps(t("lens.more"), existing ? t("lens.moreExisting") : t("lens.moreNew"))}
-              className={`lens-btn w-8 justify-center ${menu ? "bg-lens-hover" : ""}`}
-            >
-              <Ellipsis size={16} />
-            </button>
+            {!wideToolbar && (
+              <button
+                type="button"
+                aria-label={t("lens.moreAria")}
+                aria-expanded={menu}
+                onClick={() => setMenu((v) => !v)}
+                {...tipProps(t("lens.more"), existing ? t("lens.moreExisting") : t("lens.moreNew"))}
+                className={`lens-btn w-8 justify-center ${menu ? "bg-lens-hover" : ""}`}
+              >
+                <Ellipsis size={16} />
+              </button>
+            )}
             <span className="mx-[3px] h-4 w-px shrink-0 bg-lens-mute/30" aria-hidden />
 
             {existing ? (
@@ -497,9 +500,15 @@ export function Lens({
                     />
                   ))}
                 </div>
-                <LensIcon label={existing.note ? t("lens.editNote") : t("lens.addNote")} tip={tipProps(existing.note ? t("lens.editNote") : t("lens.addNote"), existing.note ? undefined : t("lens.inOwnWords"))} onClick={toNote}>
-                  <PenLine size={15} />
-                </LensIcon>
+                <button
+                  type="button"
+                  onClick={toNote}
+                  {...tipProps(existing.note ? t("lens.editNote") : t("lens.addNote"), existing.note ? undefined : t("lens.inOwnWords"))}
+                  className="lens-btn group gap-1.5 px-2.5"
+                >
+                  <PenLine size={15} strokeWidth={1.9} className="text-lens-mute transition-colors group-hover:text-lens-fg" aria-hidden />
+                  {existing.note ? t("lens.editNote") : t("note.label")}
+                </button>
                 <LensIcon
                   label={t("lens.removeHighlight")}
                   tip={tipProps(t("lens.removeHighlight"))}
@@ -512,35 +521,49 @@ export function Lens({
                 </LensIcon>
               </>
             ) : (
-              <div className="group/hl flex items-center">
-                <LensIcon label="Highlight" tip={tipProps("Highlight", "Hover for colours")} onClick={() => highlight(marker)}>
-                  <span className="relative">
-                    <Highlighter size={15} />
-                    <span aria-hidden className="absolute -bottom-[3px] -right-[3px] size-[7px] rounded-full ring-2 ring-[var(--lens-bg)]" style={{ background: markerColor }} />
-                  </span>
-                </LensIcon>
-                {/* The rings need room: on touch show them inline so colours are reachable without hover. */}
-                <div className="h-8 w-[94px] overflow-hidden transition-[width] duration-300 ease-[var(--ease-out)] [@media(hover:hover)_and_(pointer:fine)]:w-0 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within/hl:w-[94px] [@media(hover:hover)_and_(pointer:fine)]:group-hover/hl:w-[94px]">
-                  <div className="flex h-full w-[94px] items-center gap-2 px-2">
-                  {MARKERS.map((m) => (
-                    <button
-                      key={m.key}
-                      type="button"
-                      aria-label={t("lens.highlightIn", { color: m.label })}
-                      onClick={() => highlight(m.key)}
-                      {...tipProps(m.label)}
-                      className={`lens-dot ${m.key === marker ? "is-on" : ""}`}
-                      style={{ background: m.color }}
-                    />
-                  ))}
+              <>
+                <div className="group/hl flex items-center">
+                  <LensIcon label={t("lens.highlight")} tip={tipProps(t("lens.highlight"), t("lens.hoverColors"))} onClick={() => highlight(marker)}>
+                    <span className="relative">
+                      <Highlighter size={15} />
+                      <span aria-hidden className="absolute -bottom-[3px] -right-[3px] size-[7px] rounded-full ring-2 ring-[var(--lens-bg)]" style={{ background: markerColor }} />
+                    </span>
+                  </LensIcon>
+                  {/* The rings need room: on touch show them inline so colours are reachable without hover. */}
+                  <div className="h-8 w-[94px] overflow-hidden transition-[width] duration-300 ease-[var(--ease-out)] [@media(hover:hover)_and_(pointer:fine)]:w-0 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within/hl:w-[94px] [@media(hover:hover)_and_(pointer:fine)]:group-hover/hl:w-[94px]">
+                    <div className="flex h-full w-[94px] items-center gap-2 px-2">
+                    {MARKERS.map((m) => (
+                      <button
+                        key={m.key}
+                        type="button"
+                        aria-label={t("lens.highlightIn", { color: m.label })}
+                        onClick={() => highlight(m.key)}
+                        {...tipProps(m.label)}
+                        className={`lens-dot ${m.key === marker ? "is-on" : ""}`}
+                        style={{ background: m.color }}
+                      />
+                    ))}
+                    </div>
                   </div>
                 </div>
-              </div>
+                <button
+                  type="button"
+                  onClick={toNote}
+                  {...tipProps(t("lens.addNote"), t("lens.inOwnWords"))}
+                  className="lens-btn group gap-1.5 px-2.5"
+                >
+                  <PenLine size={15} strokeWidth={1.9} className="text-lens-mute transition-colors group-hover:text-lens-fg" aria-hidden />
+                  {t("note.label")}
+                </button>
+              </>
             )}
-            {/* Beside Highlight, outside its hover group, so reaching for it does not open the colours. */}
-            {!existing && (
-              <LensIcon label={t("lens.addNote")} tip={tipProps(t("lens.addNote"), t("lens.inOwnWords"))} onClick={toNote}>
-                <PenLine size={15} />
+            {wideToolbar && (
+              <LensIcon
+                label={copied ? t("lens.copied") : t("lens.copyQuote")}
+                tip={tipProps(copied ? t("lens.copied") : t("lens.copyQuote"), t("lens.copyHint"))}
+                onClick={() => void copy()}
+              >
+                {copied ? <Check size={15} className="text-[var(--rubric)]" /> : <Copy size={15} />}
               </LensIcon>
             )}
           </div>
@@ -608,7 +631,7 @@ export function Lens({
           />
         )}
 
-        {menu && lens.mode === "actions" && (
+        {!wideToolbar && menu && lens.mode === "actions" && (
           <div role="menu" aria-label={t("lens.moreAria")} className={`lens-menu absolute right-0 ${outside} w-[264px] rounded-[14px] bg-lens p-1 text-lens-fg shadow-pop ring-1 ring-black/5`}>
             {more.map((a, i) => {
               const Icon = ICONS[a]!;

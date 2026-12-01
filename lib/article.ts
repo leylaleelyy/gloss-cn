@@ -71,13 +71,38 @@ export function numberBlocks(blocks: Block[]): Map<string, number> {
   return map;
 }
 
-const CJK = /[\u2e80-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]/g;
+function isCjkCode(code: number): boolean {
+  return (
+    (code >= 0x4e00 && code <= 0x9fff) ||
+    (code >= 0x3400 && code <= 0x4dbf) ||
+    (code >= 0x2e80 && code <= 0x303f) ||
+    (code >= 0x3040 && code <= 0x30ff) ||
+    (code >= 0xac00 && code <= 0xd7af) ||
+    (code >= 0xf900 && code <= 0xfaff)
+  );
+}
 
-/** Counts CJK characters individually and other scripts by whitespace-separated words. */
+function isSpaceCode(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 160 || code === 0x3000;
+}
+
+/** Counts CJK characters individually and other scripts by whitespace-separated words, in one zero-allocation pass. */
 export function countWords(text: string): number {
-  const cjk = text.match(CJK)?.length ?? 0;
-  const rest = text.replace(CJK, " ").split(/\s+/).filter(Boolean).length;
-  return cjk + rest;
+  let count = 0;
+  let inWord = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (isCjkCode(c)) {
+      count++;
+      inWord = false;
+    } else if (isSpaceCode(c)) {
+      inWord = false;
+    } else if (!inWord) {
+      count++;
+      inWord = true;
+    }
+  }
+  return count;
 }
 
 export function wordCount(a: Article): number {

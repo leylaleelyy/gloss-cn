@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowUpRight, Undo2, X } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronUp, Undo2, X } from "lucide-react";
+import { GlossMark } from "@/components/brand/Gloss";
 import { blockEl, selectBlock, spanIn } from "@/lib/anchor";
-import { displayArticle, isHeading, readingMinutes, titleClass, type Article } from "@/lib/article";
+import { displayArticle, readingMinutes, titleClass, type Article } from "@/lib/article";
 import { ARTICLE_QUESTIONS } from "@/lib/actions";
 import { SAMPLE_QUESTIONS } from "@/lib/samples";
 import { fetchBrief } from "@/lib/ask";
@@ -15,6 +16,7 @@ import { flushStorePersistence, loadDoc, useGlosses, useHighlights, useStore, ty
 import { applySettings } from "@/lib/settings";
 import { readingScrollBehavior } from "@/lib/reading-motion";
 import { isClickSuppressedByPencil, isPalmTouch } from "@/lib/pencil";
+import { expandWindowDown, expandWindowUp, initialWindow, isWindowedBook, recenterWindow, type BlockWindow } from "@/lib/windowing";
 import { Block, type Mark } from "./Block";
 import { Brief } from "./Brief";
 import { CarefulRead } from "./CarefulRead";
@@ -40,9 +42,11 @@ export function Reader({ id, initial }: { id: string; initial: Article | null })
   const { t } = useI18n();
   const [article, setArticle] = useState<Article | null>(initial);
   const [missing, setMissing] = useState(false);
+  const [loadPhase, setLoadPhase] = useState<"local" | "remote">("local");
   const hydrate = useStore((s) => s.hydrate);
+  const libraryItem = useStore((s) => s.library.find((x) => x.id === id));
   // A text renamed on the shelf keeps its new name here too.
-  const renamed = useStore((s) => s.library.find((x) => x.id === id)?.title);
+  const renamed = libraryItem?.title;
   const shown = useMemo(() => (article ? displayArticle(renamed && renamed !== article.title ? { ...article, title: renamed } : article) : null), [article, renamed]);
 
   useLayoutEffect(() => {
@@ -55,10 +59,12 @@ export function Reader({ id, initial }: { id: string; initial: Article | null })
     let cancelled = false;
     const show = (a: Article) => { if (cancelled) return; setArticle(a); setMissing(false); };
     if (!initial && !hasArticle) {
+      setLoadPhase("local");
       // A short text is synced, so this device can still read it. A long book is
       // not in the account and falls back to the synced cards and an upload.
       void loadDoc(id).then(async (a) => {
         if (a) { show(a); return; }
+        if (!cancelled) setLoadPhase("remote");
         const remote = await fetchText(id);
         if (remote) show(remote);
         else if (!cancelled) setMissing(true);
@@ -100,29 +106,93 @@ export function Reader({ id, initial }: { id: string; initial: Article | null })
   }, [article]);
 
   if (missing) return <RemoteCards id={id} />;
-  if (!shown)
+  if (!shown) {
     return (
-      <main aria-busy className="mx-auto max-w-[44rem] px-6 pt-[calc(var(--topbar-h)+64px)]" style={{ animation: "fade 0.4s 0.15s var(--ease-out) both" }}>
-        <div className="shimmer h-12 w-[78%] rounded-[10px]" />
-        <div className="shimmer mt-4 h-12 w-[46%] rounded-[10px]" />
-        <div className="shimmer mt-8 h-4 w-[60%]" />
-        <div className="mt-14 space-y-3">
-          {[96, 92, 98, 88, 94, 60].map((w, i) => (
-            <div key={i} className="shimmer h-4" style={{ width: `${w}%`, animationDelay: `${i * 0.06}s` }} />
+      <main aria-busy className="relative mx-auto max-w-[44rem] px-6 pt-[calc(var(--topbar-h)+56px)]" style={{ animation: "fade 0.25s var(--ease-out) both" }}>
+        <div className="reader-load-bar fixed inset-x-0 top-0 z-50 h-[2.5px] overflow-hidden bg-rule/50" aria-hidden>
+          <span className="reader-load-bar-fill block h-full w-[42%] rounded-full bg-[var(--rubric)]" />
+        </div>
+        <div className="flex items-center gap-2.5 text-[12.5px] font-medium text-ink-3">
+          <GlossMark className="size-4 animate-pulse text-[var(--rubric)]" />
+          <span role="status">{loadPhase === "remote" ? t("reader.loadingRemote") : t("reader.loadingBook")}</span>
+        </div>
+        {libraryItem?.title ? (
+          <div className="mt-5">
+            <h1 className={`font-serif font-[380] tracking-[-0.022em] text-ink text-balance ${titleClass(libraryItem.title)}`}>
+              {libraryItem.title}
+            </h1>
+            {(libraryItem.author || libraryItem.words > 0) && (
+              <p className="mt-3 text-[13.5px] text-ink-3">
+                {libraryItem.author && <span className="font-medium text-ink-2">{libraryItem.author}</span>}
+                {libraryItem.author && libraryItem.words > 0 && <span className="mx-2 text-ink-4">{"\u00b7"}</span>}
+                {libraryItem.words > 0 && t("reader.minRead", { count: readingMinutes(libraryItem.words) })}
+              </p>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="shimmer mt-5 h-12 w-[78%] rounded-[10px]" />
+            <div className="shimmer mt-3 h-12 w-[46%] rounded-[10px]" />
+            <div className="shimmer mt-6 h-4 w-[52%]" />
+          </>
+        )}
+        <div className="mt-12 space-y-3.5 border-t border-rule pt-8">
+          {[96, 92, 98, 86, 94, 62, 95, 89, 74].map((w, i) => (
+            <div key={i} className="shimmer h-4" style={{ width: `${w}%`, animationDelay: `${i * 0.05}s` }} />
           ))}
         </div>
       </main>
     );
-  return <ReaderInner key={id} article={shown} />;
+  }
+  return <ReaderInner key={id} article={shown} knownWords={libraryItem?.words} />;
 }
 
 const GUTTER_WIDE = 32;
 const GUTTER_MID = 24;
 
-function ReaderInner({ article }: { article: Article }) {
-  const { t } = useI18n();
-  const ix = useMemo(() => indexArticle(article), [article]);
+function initialResumeBlock(article: Article, order: Map<string, number>, articleId: string): string | null {
+  if (typeof window !== "undefined") {
+    const params = new URLSearchParams(window.location.search);
+    const sourceBlock = params.get("block");
+    if (sourceBlock && order.has(sourceBlock)) return sourceBlock;
+    const hlId = params.get("hl");
+    if (hlId) {
+      const hl = (useStore.getState().highlights[articleId] ?? []).find((h) => h.id === hlId);
+      if (hl && order.has(hl.anchor.start.b)) return hl.anchor.start.b;
+    }
+  }
+  const st = useStore.getState();
+  const glosses = st.glosses[articleId] ?? [];
+  const highlights = st.highlights[articleId] ?? [];
+  const latestCard = [
+    ...glosses.map((g) => ({ createdAt: g.createdAt, block: g.anchor?.start.b ?? g.at })),
+    ...highlights.filter((h) => h.note).map((h) => ({ createdAt: h.createdAt, block: h.anchor.start.b })),
+  ]
+    .filter((card): card is { createdAt: number; block: string } => Boolean(card.block && order.has(card.block)))
+    .sort((a, b) => b.createdAt - a.createdAt)[0];
+  if (latestCard) return latestCard.block;
+  const p = st.progress[articleId];
+  if (p && order.has(p.block) && p.pct < 0.98) return p.block;
+  return article.blocks[0]?.id ?? null;
+}
+
+function ReaderInner({ article, knownWords }: { article: Article; knownWords?: number }) {
+  const { lang, t } = useI18n();
+  const ix = useMemo(() => indexArticle(article, knownWords), [article, knownWords]);
   const articleId = article.id;
+  const totalBlocks = article.blocks.length;
+  const windowed = isWindowedBook(totalBlocks);
+  const [win, setWin] = useState<BlockWindow>(() => {
+    if (!windowed) return { start: 0, end: totalBlocks };
+    const targetBlock = initialResumeBlock(article, ix.order, articleId);
+    const targetIdx = targetBlock ? ix.order.get(targetBlock) ?? 0 : 0;
+    return initialWindow(totalBlocks, targetIdx);
+  });
+  const winRef = useRef(win);
+  winRef.current = win;
+  const anchorKeepRef = useRef<{ id: string; top: number } | null>(null);
+  const topSentinelRef = useRef<HTMLDivElement>(null);
+  const bottomSentinelRef = useRef<HTMLDivElement>(null);
   const [articleEl, setArticleEl] = useState<HTMLDivElement | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
   const [readingReturn, setReadingReturn] = useState<{
@@ -167,13 +237,72 @@ function ReaderInner({ article }: { article: Article }) {
     setUI({ activeGloss: null, hoverGloss: null, activeHighlight: null, pending: null, cursor: null, notebookOpen: false });
   }, [articleId, setUI]);
 
+  /* ---------------- on-demand windowing for thick books ---------------- */
+
+  const captureVisibleAnchor = useCallback(() => {
+    const el = Array.from(document.querySelectorAll<HTMLElement>(".prose-read [data-block]")).find(
+      (node) => node.getBoundingClientRect().bottom > 80
+    );
+    if (el?.dataset.block) {
+      anchorKeepRef.current = { id: el.dataset.block, top: el.getBoundingClientRect().top };
+    }
+  }, []);
+
+  const loadEarlier = useCallback(() => {
+    if (!windowed || winRef.current.start <= 0) return;
+    captureVisibleAnchor();
+    setWin((prev) => expandWindowUp(prev, totalBlocks));
+  }, [windowed, totalBlocks, captureVisibleAnchor]);
+
+  const loadMore = useCallback(() => {
+    if (!windowed || winRef.current.end >= totalBlocks) return;
+    const next = expandWindowDown(winRef.current, totalBlocks);
+    if (next.start !== winRef.current.start) captureVisibleAnchor();
+    setWin(next);
+  }, [windowed, totalBlocks, captureVisibleAnchor]);
+
+  // Preserve the exact screen position of the current reading line when prepending or trimming blocks above.
+  useLayoutEffect(() => {
+    const keep = anchorKeepRef.current;
+    anchorKeepRef.current = null;
+    if (!keep) return;
+    const el = blockEl(keep.id);
+    if (el) {
+      const delta = el.getBoundingClientRect().top - keep.top;
+      if (Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: "instant" });
+    }
+  }, [win.start, win.end]);
+
+  // Seamlessly load the next or previous chunk as the reader scrolls near either edge of the mounted window.
+  useEffect(() => {
+    if (!windowed) return;
+    const topEl = topSentinelRef.current;
+    const bottomEl = bottomSentinelRef.current;
+    if (!topEl && !bottomEl) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          if (entry.target === bottomEl) loadMore();
+          else if (entry.target === topEl) loadEarlier();
+        }
+      },
+      { rootMargin: "1400px 0px" }
+    );
+    if (topEl) io.observe(topEl);
+    if (bottomEl) io.observe(bottomEl);
+    return () => io.disconnect();
+  }, [windowed, win.start, win.end, loadMore, loadEarlier]);
+
   /* ---------------- navigation ---------------- */
 
   const jumpToBlock = useCallback((blockId: string, opts?: { flash?: boolean; remember?: boolean }) => {
-    const el = blockEl(blockId);
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const away = (rect.bottom < 80 || rect.top > window.innerHeight - 80) && Math.abs(rect.top - window.innerHeight * 0.28) > window.innerHeight * 0.8;
+    const idx = ix.order.get(blockId);
+    const outsideWindow = windowed && idx !== undefined && (idx < winRef.current.start || idx >= winRef.current.end);
+    let el = blockEl(blockId);
+    if (!el && !outsideWindow) return;
+    const rect = el ? el.getBoundingClientRect() : null;
+    const away = outsideWindow || (rect !== null && (rect.bottom < 80 || rect.top > window.innerHeight - 80) && Math.abs(rect.top - window.innerHeight * 0.28) > window.innerHeight * 0.8);
     if (opts?.remember && away) {
       const origin = Array.from(document.querySelectorAll<HTMLElement>(".prose-read [data-block]")).find(block => block.getBoundingClientRect().bottom > 100);
       const point = { blockId: origin?.dataset.block, offset: origin?.getBoundingClientRect().top ?? 0, scrollY: window.scrollY, gloss: useStore.getState().activeGloss };
@@ -185,10 +314,17 @@ function ReaderInner({ article }: { article: Article }) {
         setPeekState(null);
       });
     }
+    if (outsideWindow && idx !== undefined) {
+      flushSync(() => {
+        setWin(recenterWindow(totalBlocks, idx));
+      });
+      el = blockEl(blockId);
+    }
+    if (!el) return;
     const targetY = window.innerHeight * 0.28;
     const isLong = Boolean(el.closest(".prose-read.is-long"));
     const pre = el.getBoundingClientRect().top;
-    const far = Math.abs(pre - targetY) > window.innerHeight * 3;
+    const far = outsideWindow || Math.abs(pre - targetY) > window.innerHeight * 3;
     // Measure the neighbourhood around the destination before jumping, so distant
     // blocks in a long book already have their real heights on the first scroll.
     const pinned: HTMLElement[] = [];
@@ -215,14 +351,25 @@ function ReaderInner({ article }: { article: Article }) {
       el.classList.add("is-flash");
       setTimeout(() => el.classList.remove("is-flash"), 1900);
     }
-  }, [setUI]);
+  }, [ix.order, setUI, totalBlocks, windowed]);
+
+  const jumpToStart = useCallback(() => {
+    if (windowed && winRef.current.start > 0) {
+      flushSync(() => setWin(initialWindow(totalBlocks, 0)));
+    }
+    window.scrollTo({ top: 0, behavior: readingScrollBehavior() });
+  }, [totalBlocks, windowed]);
 
   const continueReading = () => {
     if (!readingReturn) return;
     const point = readingReturn;
+    const idx = point.blockId ? ix.order.get(point.blockId) : undefined;
     flushSync(() => {
       setReadingReturn(null);
       setUI({ activeGloss: point.gloss && useStore.getState().glosses[articleId]?.some(g => g.id === point.gloss) ? point.gloss : null, notebookOpen: false });
+      if (windowed && idx !== undefined && (idx < winRef.current.start || idx >= winRef.current.end)) {
+        setWin(recenterWindow(totalBlocks, idx));
+      }
     });
     const origin = point.blockId ? blockEl(point.blockId) : null;
     const top = origin ? origin.getBoundingClientRect().top + window.scrollY - point.offset : point.scrollY;
@@ -302,10 +449,10 @@ function ReaderInner({ article }: { article: Article }) {
   /* ---------------- reading position ---------------- */
 
   const currentRef = useRef<string | null>(null);
-  // Cache the ordered elements once; a toolbar click must not measure a whole book.
+  // Cache the ordered elements for the currently mounted window.
   const paragraphElements = useMemo(() => articleEl
     ? Array.from(articleEl.querySelectorAll<HTMLElement>('[data-block]:not([data-type=h2]):not([data-type=h3])'))
-    : [], [articleEl, article.blocks]);
+    : [], [articleEl, article.blocks, win.start, win.end]);
   const askAnchor = useCallback(() => {
     let low = 0, high = paragraphElements.length;
     while (low < high) {
@@ -355,15 +502,16 @@ function ReaderInner({ article }: { article: Article }) {
       }
       readCount = nextRead;
       const id = (cur ?? all[0])?.dataset.block ?? null;
-      setPastTitle(articleEl.getBoundingClientRect().top < 120);
+      setPastTitle(winRef.current.start > 0 || articleEl.getBoundingClientRect().top < 120);
       if (id !== currentRef.current) {
         currentRef.current = id;
         setCurrent(id);
         if (useStore.getState().focusMode && id) setUI({ cursor: id });
       }
       if (id) {
-        const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 40;
-        const pct = window.scrollY < 160 ? 0 : atEnd ? 1 : ((ix.order.get(id) ?? 0) + 1) / article.blocks.length;
+        const atEnd = winRef.current.end >= article.blocks.length && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 40;
+        const atStart = winRef.current.start === 0 && window.scrollY < 160;
+        const pct = atStart ? 0 : atEnd ? 1 : ((ix.order.get(id) ?? 0) + 1) / article.blocks.length;
         pendingProgress = { block: id, pct, at: Date.now() };
         if (saveT) clearTimeout(saveT);
         saveT = setTimeout(save, 800);
@@ -394,7 +542,7 @@ function ReaderInner({ article }: { article: Article }) {
       save(); flushStorePersistence();
       for (const el of all) delete el.dataset.read;
     };
-  }, [articleEl, articleId, setProgress, setUI, ix, article.blocks.length, focusMode]);
+  }, [articleEl, articleId, setProgress, setUI, ix, article.blocks.length, focusMode, win.start, win.end]);
 
   // Pick up where you left off, once, after hydration.
   const resumed = useRef(false);
@@ -486,13 +634,14 @@ function ReaderInner({ article }: { article: Article }) {
     if (id !== useStore.getState().hoverGloss) setUI({ hoverGloss: id });
   };
 
-  // Clicking empty paper puts the active gloss down. Ignore palm contacts while using Apple Pencil.
+  // Clicking empty paper puts the active gloss or note down. Ignore palm contacts while using Apple Pencil.
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
       if (isPalmTouch(e)) return;
       const t = e.target as HTMLElement;
-      if (t.closest(".gloss, [data-g], .lens, .pop, header, aside, [role=dialog], .cite, .sheet, .reading-return, .pencil-bar")) return;
-      if (useStore.getState().activeGloss) setUI({ activeGloss: null });
+      if (t.closest(".gloss, [data-g], [data-h], .lens, .pop, header, aside, [role=dialog], .cite, .sheet, .reading-return, .pencil-bar")) return;
+      const st = useStore.getState();
+      if (st.activeGloss || st.activeHighlight) setUI({ activeGloss: null, activeHighlight: null });
     };
     document.addEventListener("pointerdown", onDown);
     return () => document.removeEventListener("pointerdown", onDown);
@@ -606,98 +755,141 @@ function ReaderInner({ article }: { article: Article }) {
   // A short line above the title: where this came from.
   const kicker = article.source ? article.source.split(/,|\(/)[0].trim() : article.origin === "paste" ? "Pasted text" : undefined;
 
+  const visibleBlocks = useMemo(
+    () => (windowed ? article.blocks.slice(win.start, win.end) : article.blocks),
+    [article.blocks, windowed, win.start, win.end]
+  );
+
   const renderedBlocks = useMemo(() => (
-    article.blocks.map((b) => (
+    visibleBlocks.map((b) => (
       <Block key={b.id} block={b} n={ix.numbers.get(b.id)} first={b.id === firstPara}
         marks={marksByBlock.get(b.id) ?? EMPTY} activeGloss={activeGloss} hoverGloss={hoverGloss}
         activeHighlight={activeHighlight} fresh={enteringHighlight ?? enteringGloss}
-        cursor={cursor === b.id} hasAt={atBlocks.has(b.id)} onAsk={onAskBlock} />
+        cursor={cursor === b.id} hasAt={atBlocks.has(b.id)} lang={lang} onAsk={onAskBlock} />
     ))
-  ), [article.blocks, ix, firstPara, marksByBlock, activeGloss, hoverGloss, activeHighlight, enteringHighlight, enteringGloss, cursor, atBlocks, onAskBlock]);
+  ), [visibleBlocks, ix, firstPara, marksByBlock, activeGloss, hoverGloss, activeHighlight, enteringHighlight, enteringGloss, cursor, atBlocks, lang, onAskBlock]);
+
+  const bookPct = windowed && current ? ((ix.order.get(current) ?? 0) + 1) / Math.max(1, totalBlocks) : null;
+  const windowKey = `${win.start}:${win.end}`;
+  const remainingAbove = win.start;
+  const remainingBelow = Math.max(0, totalBlocks - win.end);
 
   return (
     <ReaderContext.Provider value={api}>
       <title>{`${article.title}, glossed`}</title>
       <div className={`${focusMode ? "focus-mode" : ""} ${showNumbers ? "" : "hide-nums"} ${notebookOpen ? "nb-open" : ""}`}>
-        <TopBar currentN={current ? ix.numbers.get(current) ?? null : null} pastTitle={pastTitle} listenFrom={askAnchor} />
+        <TopBar currentN={current ? ix.numbers.get(current) ?? null : null} pastTitle={pastTitle} listenFrom={askAnchor} bookPct={bookPct} onTop={jumpToStart} />
 
         <main className="relative z-[1] px-4 pb-[calc(env(safe-area-inset-bottom)+8rem)] pt-[calc(var(--topbar-h)+64px)] sm:px-6 sm:pb-[calc(env(safe-area-inset-bottom)+9rem)]">
           <div className="reader-grid" data-left-collapsed={!showRail}>
             <div className="rg-rail relative z-30">
-              <div className="sticky top-[calc(var(--topbar-h)+28px)] flex h-[calc(100dvh-var(--topbar-h)-64px)] flex-col gap-3">{withRail && showRail && <Contents align="left" />}{withRail && showRail && <div className="min-h-0 flex-1"><Rail articleEl={articleEl} /></div>}</div>
+              <div className="sticky top-[calc(var(--topbar-h)+28px)] flex h-[calc(100dvh-var(--topbar-h)-64px)] flex-col gap-3">{withRail && showRail && <Contents align="left" />}{withRail && showRail && <div className="min-h-0 flex-1"><Rail articleEl={articleEl} windowed={windowed} currentBlock={current} /></div>}</div>
             </div>
             <div className="rg-numgap" aria-hidden />
 
             <div className="min-w-0">
-              <header className="mb-14">
-                {kicker && (
-                  <p className="focus-hide mb-6 flex items-center gap-2 text-[13px] font-medium text-ink-3">
-                    <span aria-hidden className="size-1.5 rounded-full bg-[var(--rubric)]" />
-                    <span className="truncate">{kicker}</span>
-                  </p>
-                )}
-                <h1 className={`font-serif font-[380] tracking-[-0.022em] text-ink text-balance [font-variation-settings:'opsz'_72] ${titleClass(article.title)}`} style={{ animationDelay: "40ms" }}>
-                  {article.title}
-                </h1>
-                {article.dek && (
-                  <p className="focus-hide mt-5 max-w-[38rem] text-[clamp(1.05rem,1.7vw,1.19rem)] leading-[1.55] text-ink-2 text-pretty" style={{ animationDelay: "90ms" }}>
-                    {article.dek}
-                  </p>
-                )}
-
-                {/* Byline: who and when on one line, how long underneath, the original on the right. */}
-                <div className="focus-hide mt-8 flex items-center gap-4 border-t border-rule pt-5" style={{ animationDelay: "140ms" }}>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[14.5px] leading-snug text-ink">
-                      {article.author ? <span className="font-medium">{article.author}</span> : <span className="font-medium">{kicker ?? "Untitled source"}</span>}
-                      {article.published && <span className="text-ink-3">{`  \u00b7  ${article.published}`}</span>}
+              {win.start === 0 ? (
+                <header className="mb-14">
+                  {kicker && (
+                    <p className="focus-hide mb-6 flex items-center gap-2 text-[13px] font-medium text-ink-3">
+                      <span aria-hidden className="size-1.5 rounded-full bg-[var(--rubric)]" />
+                      <span className="truncate">{kicker}</span>
                     </p>
-                    <p className="mt-1 text-[13px] leading-snug text-ink-3">
-                      {t("reader.minRead", { count: readingMinutes(ix.words) })} <span className="text-ink-4">{"\u00b7"}</span> {t("reader.paragraphs", { count: paraCount })}
-                    </p>
-                  </div>
-                  {article.sourceUrl && (
-                    <a
-                      href={article.sourceUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-rule px-3.5 text-[13px] font-medium text-ink-2 transition-[border-color,color,transform] hover:border-rule-strong hover:text-ink active:scale-[0.97]"
-                    >
-                      {t("reader.original")} <ArrowUpRight size={14} strokeWidth={2} />
-                    </a>
                   )}
-                </div>
-                <CarefulRead article={article} />
-                <div className="focus-hide" style={{ animationDelay: "200ms" }}>
-                  <Brief />
-                </div>
-              </header>
+                  <h1 className={`font-serif font-[380] tracking-[-0.022em] text-ink text-balance [font-variation-settings:'opsz'_72] ${titleClass(article.title)}`} style={{ animationDelay: "40ms" }}>
+                    {article.title}
+                  </h1>
+                  {article.dek && (
+                    <p className="focus-hide mt-5 max-w-[38rem] text-[clamp(1.05rem,1.7vw,1.19rem)] leading-[1.55] text-ink-2 text-pretty" style={{ animationDelay: "90ms" }}>
+                      {article.dek}
+                    </p>
+                  )}
 
-              <div ref={setArticleEl} className={`prose-read${article.blocks.length > 400 ? " is-long" : ""}`} onClick={onTextClick} onPointerOver={onTextPointerOver} onPointerLeave={(e) => e.pointerType !== "touch" && setUI({ hoverGloss: null })}>
+                  {/* Byline: who and when on one line, how long underneath, the original on the right. */}
+                  <div className="focus-hide mt-8 flex items-center gap-4 border-t border-rule pt-5" style={{ animationDelay: "140ms" }}>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[14.5px] leading-snug text-ink">
+                        {article.author ? <span className="font-medium">{article.author}</span> : <span className="font-medium">{kicker ?? "Untitled source"}</span>}
+                        {article.published && <span className="text-ink-3">{`  \u00b7  ${article.published}`}</span>}
+                      </p>
+                      <p className="mt-1 text-[13px] leading-snug text-ink-3">
+                        {t("reader.minRead", { count: readingMinutes(ix.words) })} <span className="text-ink-4">{"\u00b7"}</span> {t("reader.paragraphs", { count: paraCount })}
+                      </p>
+                    </div>
+                    {article.sourceUrl && (
+                      <a
+                        href={article.sourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-rule px-3.5 text-[13px] font-medium text-ink-2 transition-[border-color,color,transform] hover:border-rule-strong hover:text-ink active:scale-[0.97]"
+                      >
+                        {t("reader.original")} <ArrowUpRight size={14} strokeWidth={2} />
+                      </a>
+                    )}
+                  </div>
+                  <CarefulRead article={article} />
+                  <div className="focus-hide" style={{ animationDelay: "200ms" }}>
+                    <Brief />
+                  </div>
+                </header>
+              ) : (
+                <div ref={topSentinelRef} className="mb-8 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rule bg-raised/70 px-4 py-2.5 text-[12.5px] text-ink-3">
+                  <button
+                    type="button"
+                    onClick={loadEarlier}
+                    className="inline-flex min-h-9 items-center gap-1.5 font-medium text-ink-2 transition-colors hover:text-ink"
+                  >
+                    <ChevronUp size={15} aria-hidden />
+                    {t("reader.loadEarlier", { count: remainingAbove })}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={jumpToStart}
+                    className="min-h-9 text-ink-3 underline decoration-rule-strong underline-offset-4 transition-colors hover:text-ink"
+                  >
+                    {t("reader.jumpStart")}
+                  </button>
+                </div>
+              )}
+
+              <div ref={setArticleEl} className={`prose-read relative${totalBlocks > 400 ? " is-long" : ""}`} onClick={onTextClick} onPointerOver={onTextPointerOver} onPointerLeave={(e) => e.pointerType !== "touch" && setUI({ hoverGloss: null })}>
                 {renderedBlocks}
               </div>
 
-              <footer className="focus-hide mt-16 border-t border-rule pt-10 text-[13.5px] leading-relaxed text-ink-3">
-                <p aria-hidden className="mb-8 text-center font-serif text-[26px] leading-none text-[var(--rubric)]">
-                  ❦
-                </p>
-                {article.source && <p>From {article.source}.</p>}
-                <p className="mt-1">
-                  AI answers use the provider and model you choose in AI settings.
-                </p>
-                <div className="mt-6 flex flex-wrap gap-2">
-                  <button type="button" onClick={() => setUI({ notebookOpen: true })} className="h-9 rounded-full border border-rule px-4 text-[13px] font-medium text-ink-2 hover:border-rule-strong hover:text-ink">
-                    Open your notebook
+              {remainingBelow > 0 ? (
+                <div ref={bottomSentinelRef} className="mt-10 flex flex-col items-center gap-2 rounded-xl border border-rule bg-raised/60 px-4 py-4 text-center">
+                  <button
+                    type="button"
+                    onClick={loadMore}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-rule bg-bg px-4 text-[13px] font-medium text-ink-2 transition-colors hover:border-rule-strong hover:text-ink"
+                  >
+                    <ChevronDown size={15} aria-hidden />
+                    {t("reader.loadMore", { count: remainingBelow })}
                   </button>
-                  <Link href="/library" className="inline-flex h-9 items-center rounded-full border border-rule px-4 text-[13px] font-medium text-ink-2 hover:border-rule-strong hover:text-ink">
-                    {t("reader.backToLibrary")}
-                  </Link>
                 </div>
-              </footer>
+              ) : (
+                <footer className="focus-hide mt-16 border-t border-rule pt-10 text-[13.5px] leading-relaxed text-ink-3">
+                  <p aria-hidden className="mb-8 text-center font-serif text-[26px] leading-none text-[var(--rubric)]">
+                    ❦
+                  </p>
+                  {article.source && <p>From {article.source}.</p>}
+                  <p className="mt-1">
+                    AI answers use the provider and model you choose in AI settings.
+                  </p>
+                  <div className="mt-6 flex flex-wrap gap-2">
+                    <button type="button" onClick={() => setUI({ notebookOpen: true })} className="h-9 rounded-full border border-rule px-4 text-[13px] font-medium text-ink-2 hover:border-rule-strong hover:text-ink">
+                      Open your notebook
+                    </button>
+                    <Link href="/library" className="inline-flex h-9 items-center rounded-full border border-rule px-4 text-[13px] font-medium text-ink-2 hover:border-rule-strong hover:text-ink">
+                      {t("reader.backToLibrary")}
+                    </Link>
+                  </div>
+                </footer>
+              )}
             </div>
 
             <div className="rg-gutter" aria-hidden />
-            <div className="rg-margin min-w-0">{wide && <Margin glosses={glosses} notes={notes} articleEl={articleEl} gutter={gutter} onOpenNote={openNote} />}</div>
+            <div className="rg-margin min-w-0">{wide && <Margin glosses={glosses} notes={notes} articleEl={articleEl} gutter={gutter} onOpenNote={openNote} windowRange={windowed ? win : undefined} blockOrder={ix.order} />}</div>
           </div>
         </main>
 
@@ -720,7 +912,7 @@ function ReaderInner({ article }: { article: Article }) {
           onErased={(removed) => setToast({ kind: "pencil-erase", removed })}
         />
         <PencilBar />
-        <VocabularyHighlights root={articleEl} /><WordWise root={articleEl} />
+        <VocabularyHighlights root={articleEl} windowKey={windowKey} /><WordWise root={articleEl} windowKey={windowKey} />
         <ListenBar />
         <SignInNudge />
         <Notebook />
@@ -741,7 +933,7 @@ function ReaderInner({ article }: { article: Article }) {
             <button
               type="button"
               onClick={() => {
-                window.scrollTo({ top: 0, behavior: readingScrollBehavior() });
+                jumpToStart();
                 setToast(null);
               }}
               className="font-medium underline decoration-lens-mute underline-offset-4"
@@ -756,7 +948,7 @@ function ReaderInner({ article }: { article: Article }) {
             <button
               type="button"
               onClick={() => {
-                window.scrollTo({ top: 0, behavior: readingScrollBehavior() });
+                jumpToStart();
                 setToast(null);
               }}
               className="font-medium underline decoration-lens-mute underline-offset-4"
@@ -777,6 +969,16 @@ function ReaderInner({ article }: { article: Article }) {
         {toast?.kind === "pencil-hl" && (
           <Toast onClose={() => setToast(null)}>
             <span>{t("pencil.highlighted")}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setOpenHl({ id: toast.highlight.id, anchor: toast.highlight.anchor, at: Date.now(), note: true });
+                setToast(null);
+              }}
+              className="font-medium underline decoration-lens-mute underline-offset-4"
+            >
+              {t("lens.addNote")}
+            </button>
             <button
               type="button"
               onClick={() => {

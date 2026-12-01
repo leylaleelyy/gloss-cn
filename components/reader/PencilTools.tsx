@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, Eraser, Highlighter, PenTool } from "lucide-react";
 import { anchorToRange } from "@/lib/anchor";
 import {
@@ -83,6 +84,7 @@ export function PencilStroke({
     let lastClientX = 0;
     let lastClientY = 0;
     let stylusTouchStart: { x: number; y: number } | null = null;
+    let blurAfterStroke: HTMLElement | null = null;
 
     const clearPreview = () => {
       if (raf) {
@@ -101,6 +103,9 @@ export function PencilStroke({
       }
       const range = anchorToRange(anchor);
       if (!range) return;
+      // Measure relative to rootEl so preview rects stay pixel-locked to the text even
+      // when iPadOS Safari shifts visualViewport while a keyboard / input is open.
+      const base = rootEl.getBoundingClientRect();
       const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0.5 && r.height > 0.5);
       const frag = document.createDocumentFragment();
       const fill =
@@ -112,14 +117,21 @@ export function PencilStroke({
       for (const r of rects) {
         const div = document.createElement("div");
         div.className = mode === "erase" ? "pencil-stroke-rect is-erase" : "pencil-stroke-rect";
-        div.style.left = `${r.left}px`;
-        div.style.top = `${r.top}px`;
+        div.style.left = `${r.left - base.left}px`;
+        div.style.top = `${r.top - base.top}px`;
         div.style.width = `${r.width}px`;
         div.style.height = `${r.height}px`;
         div.style.background = fill;
         frag.appendChild(div);
       }
       layer.replaceChildren(frag);
+    };
+
+    const activeInputOutsideProse = (): HTMLElement | null => {
+      const el = document.activeElement;
+      if (!(el instanceof HTMLElement)) return null;
+      if (rootEl.contains(el)) return null;
+      return el.matches("input, textarea, [contenteditable]") ? el : null;
     };
 
     const reset = () => {
@@ -135,11 +147,14 @@ export function PencilStroke({
 
     // Safari iPadOS: only prevent scroll for Apple Pencil (`touchType === "stylus"`).
     // Finger touches (`touchType === "direct"`) are never prevented so scrolling stays 100% native.
+    // Also prevent default on stylus touchstart when an external input (Composer) is focused so
+    // iPadOS does not collapse the keyboard and shift the page mid-stroke.
     const onTouchStart = (e: TouchEvent) => {
       if (!isStylusTouchEvent(e)) return;
       const target = e.target instanceof Element ? e.target : null;
       if (!target?.closest(".blk-text") || target.closest("a, button, input, textarea, [contenteditable]")) return;
       stylusTouchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      if (activeInputOutsideProse()) e.preventDefault();
     };
 
     const onTouchMove = (e: TouchEvent) => {
@@ -159,6 +174,14 @@ export function PencilStroke({
       if (e.pointerType !== "pen" || e.button > 0) return;
       const target = e.target instanceof Element ? e.target : null;
       if (!target?.closest(".blk-text") || target.closest("a, button, input, textarea, [contenteditable]")) return;
+      // Keep an active bottom input from collapsing the keyboard mid-stroke (which shifts text under the Pencil).
+      const focusedInput = activeInputOutsideProse();
+      if (focusedInput) {
+        e.preventDefault();
+        blurAfterStroke = focusedInput;
+      } else {
+        blurAfterStroke = null;
+      }
       const pt = caretPointAt(e.clientX, e.clientY, rootEl, ix.texts);
       if (!pt) return;
       activePointerId = e.pointerId;
@@ -206,7 +229,10 @@ export function PencilStroke({
         const endPt = caretPointAt(e.clientX, e.clientY, rootEl, ix.texts);
         if (endPt) anchor = anchorFromPoints(startPt, endPt, ix.texts, ix.order) ?? anchor;
       }
+      const toBlur = blurAfterStroke;
+      blurAfterStroke = null;
       reset();
+      if (toBlur && toBlur.isConnected) toBlur.blur();
 
       if (!wasDragged) {
         // In Eraser mode, even a single tap on a highlight erases it cleanly.
@@ -257,11 +283,12 @@ export function PencilStroke({
     const onPointerCancel = (e: PointerEvent) => {
       if (activePointerId !== null && e.pointerId === activePointerId) {
         notePencilActivity(false);
+        blurAfterStroke = null;
         reset();
       }
     };
 
-    rootEl.addEventListener("touchstart", onTouchStart, { passive: true });
+    rootEl.addEventListener("touchstart", onTouchStart, { passive: false });
     rootEl.addEventListener("touchmove", onTouchMove, { passive: false });
     rootEl.addEventListener("touchend", onTouchEnd, { passive: true });
     rootEl.addEventListener("touchcancel", onTouchEnd, { passive: true });
@@ -279,11 +306,16 @@ export function PencilStroke({
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerCancel);
+      blurAfterStroke = null;
       reset();
     };
   }, [rootEl, ix]);
 
-  return <div ref={layerRef} className="pencil-stroke-layer pointer-events-none fixed inset-0 z-[25]" aria-hidden />;
+  if (!rootEl) return null;
+  return createPortal(
+    <div ref={layerRef} className="pencil-stroke-layer pointer-events-none absolute inset-0 z-[5]" aria-hidden />,
+    rootEl
+  );
 }
 
 /**
@@ -301,6 +333,18 @@ export function PencilBar() {
   const marker = useStore((s) => s.settings.marker);
   const setSettings = useStore((s) => s.setSettings);
 
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!detected) {
+      delete root.dataset.pencilBar;
+      return;
+    }
+    root.dataset.pencilBar = collapsed ? "mini" : "open";
+    return () => {
+      delete root.dataset.pencilBar;
+    };
+  }, [detected, collapsed]);
+
   if (!detected) return null;
 
   const markerColor = MARKERS.find((m) => m.key === marker)?.color ?? "#f2c438";
@@ -308,7 +352,7 @@ export function PencilBar() {
 
   if (collapsed) {
     return (
-      <div className="pencil-bar fixed bottom-[calc(env(safe-area-inset-bottom)+84px)] left-3 z-[35] sm:bottom-[26px] sm:left-5">
+      <div className="pencil-bar fixed bottom-[calc(env(safe-area-inset-bottom)+94px)] right-4 z-[35] sm:right-6">
         <button
           type="button"
           onClick={() => setCollapsed(false)}
@@ -333,7 +377,7 @@ export function PencilBar() {
     <div
       role="toolbar"
       aria-label={t("pencil.title")}
-      className="pencil-bar fixed bottom-[calc(env(safe-area-inset-bottom)+84px)] left-3 z-[35] flex items-center gap-1 rounded-[16px] border border-rule bg-raised/95 p-1 shadow-pop backdrop-blur-md sm:bottom-[24px] sm:left-5"
+      className="pencil-bar fixed bottom-[calc(env(safe-area-inset-bottom)+94px)] left-1/2 z-[35] flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-1 rounded-[16px] border border-rule bg-raised/95 p-1 shadow-pop backdrop-blur-md"
       style={{ animation: "rise 0.28s var(--ease-out) both" }}
     >
       <PencilBtn

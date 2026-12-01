@@ -17,7 +17,19 @@ import { readingScrollBehavior } from "@/lib/reading-motion";
 import { useI18n } from "@/lib/ui-lang";
 import { LanguageMenu } from "@/components/ui/LanguageMenu";
 
-export function TopBar({ currentN, pastTitle, listenFrom }: { currentN: number | null; pastTitle: boolean; listenFrom: () => string | null }) {
+export function TopBar({
+  currentN,
+  pastTitle,
+  listenFrom,
+  bookPct,
+  onTop,
+}: {
+  currentN: number | null;
+  pastTitle: boolean;
+  listenFrom: () => string | null;
+  bookPct?: number | null;
+  onTop?: () => void;
+}) {
   const { ix, jumpTo } = useReader();
   const { t } = useI18n();
   const [hidden, setHidden] = useState(false);
@@ -26,6 +38,8 @@ export function TopBar({ currentN, pastTitle, listenFrom }: { currentN: number |
   const [scrolled, setScrolled] = useState(false);
   const focusMode = useStore((s) => s.focusMode);
   const barRef = useRef<HTMLSpanElement>(null);
+  const bookPctRef = useRef<number | null | undefined>(bookPct);
+  bookPctRef.current = bookPct;
   const showRail = useStore(s => s.settings.rail);
   const withRail = useMedia("(min-width: 1260px) and (orientation: landscape)", false);
   const setSettings = useStore(s => s.setSettings);
@@ -43,7 +57,8 @@ export function TopBar({ currentN, pastTitle, listenFrom }: { currentN: number |
       frame = 0;
       const y = window.scrollY;
       const max = document.documentElement.scrollHeight - window.innerHeight;
-      if (barRef.current) barRef.current.style.transform = `scaleX(${max > 0 ? Math.min(1, y / max) : 0})`;
+      const pct = bookPctRef.current != null ? bookPctRef.current : max > 0 ? Math.min(1, y / max) : 0;
+      if (barRef.current) barRef.current.style.transform = `scaleX(${Math.max(0, Math.min(1, pct))})`;
       setScrolled(y > 8);
       if (Math.abs(y - last) < 6) return;
       setHidden(y > last && y > 240);
@@ -60,6 +75,12 @@ export function TopBar({ currentN, pastTitle, listenFrom }: { currentN: number |
       window.removeEventListener("resize", on);
     };
   }, []);
+
+  useEffect(() => {
+    if (bookPct != null && barRef.current) {
+      barRef.current.style.transform = `scaleX(${Math.max(0, Math.min(1, bookPct))})`;
+    }
+  }, [bookPct]);
 
   // In focus mode the bar stays away until the pointer touches the top edge,
   // and leaves again once it moves down past the bar. Touch: scroll up.
@@ -107,7 +128,7 @@ export function TopBar({ currentN, pastTitle, listenFrom }: { currentN: number |
           <div className="hidden h-9 min-w-0 max-w-[560px] items-center gap-2 text-[13.5px] md:flex">
             <button
               type="button"
-              onClick={() => window.scrollTo({ top: 0, behavior: readingScrollBehavior() })}
+              onClick={() => (onTop ? onTop() : window.scrollTo({ top: 0, behavior: readingScrollBehavior() }))}
               className="min-w-0 truncate rounded-full px-2.5 py-1.5 font-serif text-[16px] leading-none text-ink transition-colors hover:bg-sunk"
               data-tip={t("topbar.backToTop")}
             >

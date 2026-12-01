@@ -646,14 +646,19 @@ kbd,
 
 .m-hl {
   --mk: var(--mk-yellow);
-  /* Your marker is a line under the words, not a wash over them. */
+  /* Your marker sits under the words with the same selection/hover wash grammar as gloss marks. */
   background-color: transparent;
+  border-radius: 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  cursor: pointer;
   text-decoration-line: underline;
-  text-decoration-color: color-mix(in oklab, var(--mk) 88%, transparent);
-  text-decoration-thickness: 2px;
+  text-decoration-color: color-mix(in oklab, var(--mk) 78%, transparent);
+  text-decoration-thickness: 1.75px;
   text-decoration-skip-ink: none;
-  text-underline-offset: 0.16em;
+  text-underline-offset: 0.14em;
   transition:
+    background-color 0.25s var(--ease-out),
     text-decoration-color 0.2s,
     text-decoration-thickness 0.2s;
 }
@@ -668,9 +673,23 @@ kbd,
   --mk: var(--mk-pink);
 }
 
+.m-hl:hover {
+  background-color: color-mix(in oklab, var(--mk) 16%, transparent);
+}
+
 .m-hl.is-active {
+  background-color: color-mix(in oklab, var(--mk) 22%, transparent);
   text-decoration-color: var(--mk);
-  text-decoration-thickness: 2.5px;
+  text-decoration-thickness: 2px;
+}
+
+[data-theme="night"] .m-hl:hover,
+[data-theme="ink"] .m-hl:hover {
+  background-color: color-mix(in oklab, var(--mk) 18%, transparent);
+}
+[data-theme="night"] .m-hl.is-active,
+[data-theme="ink"] .m-hl.is-active {
+  background-color: color-mix(in oklab, var(--mk) 26%, transparent);
 }
 
 /* A new highlight draws itself in under the words. */
@@ -2366,7 +2385,7 @@ html[data-desktop="true"] .no-scrollbar::-webkit-scrollbar { display: none; }
 
 /* Apple Pencil direct stroke preview, floating toolbar, and Scribble ergonomics on iPad. */
 .pencil-stroke-rect {
-  position: fixed;
+  position: absolute;
   border-radius: 3px;
   pointer-events: none;
   will-change: transform;
@@ -2378,10 +2397,14 @@ html[data-desktop="true"] .no-scrollbar::-webkit-scrollbar { display: none; }
 .pencil-bar {
   transition: opacity 0.2s var(--ease-out), transform 0.25s var(--ease-out);
 }
-html[data-lens-docked] .pencil-bar {
+html[data-lens-docked] .pencil-bar,
+html[data-composer-focused="true"] .pencil-bar {
   opacity: 0;
   pointer-events: none;
-  transform: translateY(12px);
+}
+html[data-pencil-bar="open"] .reader-toast,
+html[data-pencil-bar="open"] .reading-return {
+  bottom: calc(env(safe-area-inset-bottom) + 152px);
 }
 html[data-pencil="true"] .prose-read {
   touch-action: pan-y;
@@ -2402,4 +2425,16 @@ html[data-pencil="true"] .gloss footer button {
 }
 .pencil-bar button {
   touch-action: manipulation;
+}
+
+/* Smooth editorial loading bar while opening books from IndexedDB or account sync. */
+.reader-load-bar-fill {
+  animation: reader-load-slide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes reader-load-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(340%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reader-load-bar-fill { animation: none; width: 100%; opacity: 0.45; }
 }

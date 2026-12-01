@@ -6,7 +6,7 @@ import type { WiseHint } from "@/lib/word-wise";
 import { startGloss } from "@/lib/ask";
 import { googleAuthHeaders } from "@/lib/google-auth";
 import { useReader } from "./context";
-import { useI18n } from "@/lib/ui-lang";
+import { t as translate, type UILanguage } from "@/lib/ui-lang";
 import { MessageCirclePlus, ScanEye } from "lucide-react";
 import type { Block as BlockT, Run } from "@/lib/article";
 
@@ -26,6 +26,7 @@ type Props = {
   cursor: boolean;
   /** A whole-text question was asked from here. */
   hasAt: boolean;
+  lang?: UILanguage;
   onAsk: (blockId: string) => void;
 };
 
@@ -188,11 +189,10 @@ function Picture({ src, alt, blockId }: { src: string; alt?: string; blockId: st
   );
 }
 
-function Table({ rows, head }: { rows: string[][]; head?: boolean }) {
-  const { t } = useI18n();
+function Table({ rows, head, lang = "en" }: { rows: string[][]; head?: boolean; lang?: UILanguage }) {
   const body = head ? rows.slice(1) : rows;
   return (
-    <div className="tbl scroll-thin" tabIndex={0} role="region" aria-label={t("block.table")}>
+    <div className="tbl scroll-thin" tabIndex={0} role="region" aria-label={translate(lang, "block.table")}>
       <table>
         {head && (
           <thead>
@@ -219,8 +219,7 @@ function Table({ rows, head }: { rows: string[][]; head?: boolean }) {
   );
 }
 
-function BlockImpl({ block, n, first, marks, activeGloss, hoverGloss, activeHighlight, fresh, cursor, hasAt, onAsk }: Props) {
-  const { t } = useI18n();
+function BlockImpl({ block, n, first, marks, activeGloss, hoverGloss, activeHighlight, fresh, cursor, hasAt, lang = "en", onAsk }: Props) {
   const Tag = block.type === "h2" ? "h2" : block.type === "h3" ? "h3" : block.type === "figure" ? "figure" : "div";
   const hints = useWiseHints(block.id);
   const content = segments(block, marks, activeGloss, hoverGloss, activeHighlight, fresh, hints, first);
@@ -237,8 +236,8 @@ function BlockImpl({ block, n, first, marks, activeGloss, hoverGloss, activeHigh
           type="button"
           className="pnum"
           onClick={() => onAsk(block.id)}
-          aria-label={t("block.askPara", { n: n ?? 0 })}
-          data-tip={t("block.askParaTip", { n: n ?? 0 })}
+          aria-label={translate(lang, "block.askPara", { n: n ?? 0 })}
+          data-tip={translate(lang, "block.askParaTip", { n: n ?? 0 })}
           data-tip-side="left"
         >
           {hasAt && <span className="pnum-dot" aria-hidden />}
@@ -250,7 +249,7 @@ function BlockImpl({ block, n, first, marks, activeGloss, hoverGloss, activeHigh
       )}
       {block.type === "figure" && block.src && <Picture src={block.src} alt={block.alt} blockId={block.id} />}
       {block.type === "table" && block.rows ? (
-        <Table rows={block.rows} head={block.head} />
+        <Table rows={block.rows} head={block.head} lang={lang} />
       ) : block.type === "figure" ? (
         block.runs.length > 0 && <figcaption className="blk-text">{content}</figcaption>
       ) : (
@@ -261,7 +260,7 @@ function BlockImpl({ block, n, first, marks, activeGloss, hoverGloss, activeHigh
 }
 
 export const Block = memo(BlockImpl, (a, b) => {
-  if (a.block !== b.block || a.n !== b.n || a.first !== b.first || a.cursor !== b.cursor || a.hasAt !== b.hasAt) return false;
+  if (a.block !== b.block || a.n !== b.n || a.first !== b.first || a.cursor !== b.cursor || a.hasAt !== b.hasAt || a.lang !== b.lang) return false;
   if (a.onAsk !== b.onAsk) return false;
   if (a.marks.length !== b.marks.length) return false;
   for (let i = 0; i < a.marks.length; i++) {

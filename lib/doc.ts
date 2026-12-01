@@ -12,7 +12,7 @@ export type DocIndex = {
   words: number;
 };
 
-export function indexArticle(article: Article): DocIndex {
+export function indexArticle(article: Article, knownWords?: number): DocIndex {
   const texts = new Map<string, string>();
   const order = new Map<string, number>();
   article.blocks.forEach((b, i) => {
@@ -22,7 +22,8 @@ export function indexArticle(article: Article): DocIndex {
   const numbers = numberBlocks(article.blocks);
   const byNumber = new Map<number, string>();
   numbers.forEach((n, id) => byNumber.set(n, id));
-  return { article, texts, order, numbers, byNumber, words: wordCount(article) };
+  const words = knownWords && knownWords > 0 ? knownWords : wordCount(article);
+  return { article, texts, order, numbers, byNumber, words };
 }
 
 /**

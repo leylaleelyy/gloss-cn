@@ -35,10 +35,19 @@ export const Composer = forwardRef<ComposerHandle, { currentBlock: () => string 
   useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus() }), []);
 
   useLayoutEffect(() => {
-    if (!focused) return;
+    const root = document.documentElement;
+    if (!focused) {
+      delete root.dataset.composerFocused;
+      return;
+    }
+    root.dataset.composerFocused = "true";
     const viewport = window.visualViewport;
     const dock = dockRef.current;
-    if (!viewport || !dock) return;
+    if (!viewport || !dock) {
+      return () => {
+        delete root.dataset.composerFocused;
+      };
+    }
     // Safari pans and resizes the visual viewport without resizing the layout viewport.
     const fit = () => {
       const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
@@ -50,6 +59,7 @@ export const Composer = forwardRef<ComposerHandle, { currentBlock: () => string 
     window.addEventListener("resize", fit);
     window.addEventListener("orientationchange", fit);
     return () => {
+      delete root.dataset.composerFocused;
       viewport.removeEventListener("resize", fit);
       viewport.removeEventListener("scroll", fit);
       window.removeEventListener("resize", fit);

@@ -376,9 +376,10 @@ async function failure(res: Response): Promise<{ error: string; needKey: boolean
   }
 }
 
-/** Open the key menu in the top bar, from anywhere. */
-export function openKeyMenu() {
-  window.dispatchEvent(new Event("gloss:key"));
+/** Open the key menu in the top bar, optionally focusing a subsection (e.g. "image"). */
+export function openKeyMenu(section?: unknown) {
+  const target = section === "image" || section === "vision" ? section : undefined;
+  window.dispatchEvent(new CustomEvent("gloss:key", { detail: target ? { section: target } : undefined }));
 }
 
 export async function validateKey(key: string): Promise<boolean> {

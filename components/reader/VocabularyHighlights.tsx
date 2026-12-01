@@ -4,7 +4,7 @@ import { hydrateLearning, useLearning } from "@/lib/learning-store";
 import { acquireVocabularyComputer } from "@/lib/vocabulary-worker";
 import type { Anchor } from "@/lib/store";
 import { InlineVocabulary } from "./InlineVocabulary";
-export function VocabularyHighlights({ root }: { root: HTMLElement | null }) {
+export function VocabularyHighlights({ root, windowKey }: { root: HTMLElement | null; windowKey?: string }) {
   const [opened, setOpened] = useState<{ id: string; anchor: Anchor; rect: DOMRect } | null>(null);
   const entries = useLearning(s => s.entries), enabled = useLearning(s => s.preferences.highlight);
   useEffect(() => { void hydrateLearning(); }, []);
@@ -84,11 +84,23 @@ export function VocabularyHighlights({ root }: { root: HTMLElement | null }) {
     }
     const observer = new IntersectionObserver(changes => { for (const change of changes) { if (change.isIntersecting) { active.add(change.target); schedule(change.target); } else { active.delete(change.target); queue.delete(change.target); clear(change.target); } } }, { rootMargin: "400px" });
     root.querySelectorAll("[data-block]").forEach(el => observer.observe(el));
-    // Existing annotation spans can be replaced by React. Rebuild only their visible ranges.
-    const mutations = new MutationObserver(changes => { for (const change of changes) { const element = change.target instanceof Element ? change.target : change.target.parentElement; if (element?.closest(".word-wise")) continue; const block = element?.closest("[data-block]"); if (block && active.has(block)) schedule(block); } });
+    // Existing annotation spans can be replaced by React, and windowed books mount new blocks as you scroll.
+    const mutations = new MutationObserver(changes => {
+      for (const change of changes) {
+        if (change.target === root && change.addedNodes.length) {
+          change.addedNodes.forEach(node => { if (node instanceof Element && node.hasAttribute("data-block")) observer.observe(node); });
+          continue;
+        }
+        const element = change.target instanceof Element ? change.target : change.target.parentElement;
+        if (element?.closest(".word-wise")) continue;
+        const block = element?.closest("[data-block]");
+        if (block && active.has(block)) schedule(block);
+      }
+    });
     mutations.observe(root, { childList: true, characterData: true, subtree: true });
     return () => { stopped = true; controller.abort(); release(); leave(); root.removeEventListener("pointermove", move); root.removeEventListener("pointerleave", leave); CSS.highlights.delete("gloss-vocabulary-hover"); root.removeEventListener("click", click, true); observer.disconnect(); mutations.disconnect(); cancelAnimationFrame(frame); CSS.highlights.delete("gloss-vocabulary"); };
   }, [root, entries, enabled]);
+  void windowKey;
   const word = enabled && opened ? entries.find(e => e.id === opened.id && e.status !== "mastered") : undefined;
   return word && opened ? <InlineVocabulary key={word.id + opened.anchor.start.b + opened.anchor.start.o} word={word} anchor={opened.anchor} rect={opened.rect} onClose={() => setOpened(null)} /> : null;
 }

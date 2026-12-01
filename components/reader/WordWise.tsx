@@ -67,7 +67,7 @@ function fallbackHash(input: string): string {
   return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
 }
 
-export function WordWise({ root }: { root: HTMLElement | null }) {
+export function WordWise({ root, windowKey }: { root: HTMLElement | null; windowKey?: string }) {
   const { ix } = useReader();
   const prefs = useLearning(s => s.preferences);
   const entries = useLearning(s => s.entries);
@@ -208,8 +208,16 @@ export function WordWise({ root }: { root: HTMLElement | null }) {
       }
       clearTimeout(timer); timer = setTimeout(pump, 120);
     }, { rootMargin: '800px' });
-    root.querySelectorAll<HTMLElement>('[data-block]').forEach(el => { if (['p', 'li', 'quote', 'note'].includes(blocks.get(el.dataset.block!)?.type || '')) observer.observe(el); });
-    return () => { stopped = true; rehintRef.current = null; window.removeEventListener('scroll', onScroll); clearTimeout(timer); controller.abort(); observer.disconnect(); clearWiseHints(); useWise.setState({ loading: false }); };
+    const observeBlocks = () => {
+      root.querySelectorAll<HTMLElement>('[data-block]').forEach(el => {
+        if (['p', 'li', 'quote', 'note'].includes(blocks.get(el.dataset.block!)?.type || '')) observer.observe(el);
+      });
+    };
+    observeBlocks();
+    const domChanges = new MutationObserver(() => observeBlocks());
+    domChanges.observe(root, { childList: true });
+    return () => { stopped = true; rehintRef.current = null; window.removeEventListener('scroll', onScroll); clearTimeout(timer); controller.abort(); observer.disconnect(); domChanges.disconnect(); clearWiseHints(); useWise.setState({ loading: false }); };
   }, [ix, root, on, ready, prefs.level, revision]);
+  void windowKey;
   return null;
 }
