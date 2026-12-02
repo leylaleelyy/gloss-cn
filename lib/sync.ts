@@ -115,17 +115,32 @@ function stable(v: unknown): string {
   return JSON.stringify(v) ?? "null";
 }
 
+/** Compact 64-bit hash for huge entity JSON (e.g. EPUB base64 cover) so sync baseline never overflows localStorage. */
+function compactKey(s: string): string {
+  if (s.length <= 4096) return s;
+  let h1 = 0xdeadbeef ^ s.length;
+  let h2 = 0x41c6ce57 ^ s.length;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `#${s.length}:${(h2 >>> 0).toString(16).padStart(8, "0")}${(h1 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
 /** Store entities are immutable, so an entity's key can be reused between pushes. */
 const stableCache = new WeakMap<object, string>();
 function stableCached(v: unknown): string {
   if (v && typeof v === "object") {
     const hit = stableCache.get(v);
     if (hit !== undefined) return hit;
-    const key = stable(v);
+    const key = compactKey(stable(v));
     stableCache.set(v, key);
     return key;
   }
-  return stable(v);
+  return compactKey(stable(v));
 }
 
 function snapshot(): Snapshot {

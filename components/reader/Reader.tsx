@@ -281,6 +281,7 @@ function ReaderInner({ article, knownWords }: { article: Article; knownWords?: n
   }, [win.start, win.end]);
 
   // Seamlessly load the next or previous chunk as the reader scrolls near either edge of the mounted window.
+  // Never expand both edges at once (prevents oscillation on short-paragraph EPUBs near MAX_WINDOW).
   useEffect(() => {
     if (!windowed) return;
     const topEl = topSentinelRef.current;
@@ -288,13 +289,18 @@ function ReaderInner({ article, knownWords }: { article: Article; knownWords?: n
     if (!topEl && !bottomEl) return;
     const io = new IntersectionObserver(
       (entries) => {
+        let hitTop = false;
+        let hitBottom = false;
         for (const entry of entries) {
           if (!entry.isIntersecting) continue;
-          if (entry.target === bottomEl) loadMore();
-          else if (entry.target === topEl) loadEarlier();
+          if (entry.target === bottomEl) hitBottom = true;
+          else if (entry.target === topEl) hitTop = true;
         }
+        if (hitTop && hitBottom) return;
+        if (hitBottom) loadMore();
+        else if (hitTop) loadEarlier();
       },
-      { rootMargin: "1400px 0px" }
+      { rootMargin: "800px 0px" }
     );
     if (topEl) io.observe(topEl);
     if (bottomEl) io.observe(bottomEl);
@@ -568,17 +574,23 @@ function ReaderInner({ article, knownWords }: { article: Article; knownWords?: n
   useLayoutEffect(() => {
     if (!hydrated || !articleEl || resumed.current) return;
     resumed.current = true;
+    const resumeJump = (blockId: string) => {
+      const idx = ix.order.get(blockId);
+      const outside = windowed && idx !== undefined && (idx < winRef.current.start || idx >= winRef.current.end);
+      if (outside) queueMicrotask(() => jumpToBlock(blockId, { flash: false, silentProgress: true }));
+      else jumpToBlock(blockId, { flash: false, silentProgress: true });
+    };
     // Opened from a link to one highlight (the home page's daily one): go there, not to where you left off.
     const sourceBlock = new URLSearchParams(window.location.search).get("block");
     if (sourceBlock && ix.order.has(sourceBlock)) {
       const url = new URL(window.location.href); url.searchParams.delete("block"); window.history.replaceState(null, "", url.pathname + url.search + url.hash);
-      jumpToBlock(sourceBlock, { flash: false, silentProgress: true }); return;
+      resumeJump(sourceBlock); return;
     }
     const hlId = new URLSearchParams(window.location.search).get("hl");
     const hl = hlId ? (useStore.getState().highlights[articleId] ?? []).find((h) => h.id === hlId) : undefined;
     if (hlId) window.history.replaceState(null, "", window.location.pathname);
     if (hl) {
-      jumpToBlock(hl.anchor.start.b, { flash: false, silentProgress: true });
+      resumeJump(hl.anchor.start.b);
       setUI({ activeHighlight: hl.id });
       return;
     }
@@ -593,7 +605,7 @@ function ReaderInner({ article, knownWords }: { article: Article; knownWords?: n
       .filter((card): card is { createdAt: number; block: string } => Boolean(card.block && ix.order.has(card.block)))
       .sort((a, b) => b.createdAt - a.createdAt)[0];
     if (latestCard && (!validProgress || latestCard.createdAt > validProgress.at)) {
-      jumpToBlock(latestCard.block, { flash: false, silentProgress: true });
+      resumeJump(latestCard.block);
       const n = ix.numbers.get(latestCard.block);
       if (n) setTimeout(() => setToast((toast) => toast ?? { kind: "latest", n }), 3000);
       return;
@@ -601,7 +613,7 @@ function ReaderInner({ article, knownWords }: { article: Article; knownWords?: n
 
     const n = validProgress ? ix.numbers.get(validProgress.block) : undefined;
     if (validProgress && n && n > 2) {
-      jumpToBlock(validProgress.block, { flash: false, silentProgress: true });
+      resumeJump(validProgress.block);
       setToast({ kind: "resume", n });
     } else {
       try {
@@ -610,7 +622,7 @@ function ReaderInner({ article, knownWords }: { article: Article; knownWords?: n
           setTimeout(() => setToast((t) => t ?? { kind: "hint" }), 1400);
       } catch {}
     }
-  }, [hydrated, articleEl, articleId, ix, jumpToBlock, setUI, glosses, highlights]);
+  }, [hydrated, articleEl, articleId, ix, jumpToBlock, setUI, glosses, highlights, windowed]);
 
   // If newer synced reading progress arrives from another device before the reader scrolls here,
   // jump cleanly to the synced position without stamping a new local timestamp back.

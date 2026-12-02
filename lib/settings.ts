@@ -153,19 +153,20 @@ export function resolveTheme(theme: Settings["theme"]): Exclude<Settings["theme"
 function syncThemeColorMeta(resolved: Exclude<Settings["theme"], "auto">) {
   if (typeof document === "undefined" || typeof document.querySelectorAll !== "function" || !document.head) return;
   const color = THEME_BG[resolved];
-  // Remove media-scoped theme-color tags from SSR viewport metadata so Safari / iPadOS
-  // browser toolbars immediately adopt the reader's active theme regardless of OS mode.
+  // Update all existing theme-color tags in-place (never .remove() them!).
+  // Next.js App Router renders media-scoped <meta name="theme-color"> as React 19
+  // HostHoistable fibers; detaching them causes React to throw removeChild on route navigation.
   const existing = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
-  let active = existing.find((m) => !m.media);
-  for (const m of existing) {
-    if (m !== active) m.remove();
+  if (existing.length) {
+    for (const m of existing) {
+      if (m.content !== color) m.content = color;
+    }
+    return;
   }
-  if (!active) {
-    active = document.createElement("meta");
-    active.name = "theme-color";
-    document.head.appendChild(active);
-  }
-  if (active.content !== color) active.content = color;
+  const active = document.createElement("meta");
+  active.name = "theme-color";
+  active.content = color;
+  document.head.appendChild(active);
 }
 
 export function applySettings(s: Settings) {
@@ -232,4 +233,4 @@ export function cleanSyncedSettings(value: unknown): Partial<SyncedSettings> {
  * The same thing as applySettings, as an inline script for <head>, so the
  * first paint already has the reader's theme, pen and type. Kept in sync by hand.
  */
-export const BOOT_SCRIPT = `try{var s=JSON.parse(localStorage.getItem("${SETTINGS_KEY}")||"{}"),e=document.documentElement,t=s.theme||"auto";if(t==="auto")t=matchMedia("(prefers-color-scheme: dark)").matches?"night":"paper";e.dataset.webkit=window.nsh?"true":"false";e.dataset.theme=t;var C=${JSON.stringify(THEME_BG)};if(C[t]&&document.querySelectorAll&&document.head){document.querySelectorAll('meta[name="theme-color"]').forEach(function(n){n.remove()});var mc=document.createElement("meta");mc.name="theme-color";mc.content=C[t];document.head.appendChild(mc)}e.dataset.lang=s.uiLanguage==="zh"?"zh":"en";e.lang=e.dataset.lang;e.dataset.pen=s.pen||"vermilion";var m=/^\\/read\\/([^/]+)\\/?$/.exec(location.pathname),f=m?localStorage.getItem("${BOOK_FACE_PREFIX}"+decodeURIComponent(m[1])):null;if(${JSON.stringify(FACES.map(f => f.key))}.includes(f))s.face=f;try{if(m)Object.assign(s,(${cleanBookSettings.toString()})(JSON.parse(localStorage.getItem("${BOOK_SETTINGS_PREFIX}"+decodeURIComponent(m[1]))||"{}")))}catch(_){}e.dataset.face=s.face||"serif";e.dataset.align=s.align||"left";e.dataset.paras=s.paras||"spaced";if(s.size)e.style.setProperty("--read-size",s.size+"px");var L={tight:1.5,normal:1.64,loose:1.82},M={narrow:28,normal:32,wide:37};if(s.leading)e.style.setProperty("--leading",L[s.leading]);if(s.width)e.style.setProperty("--measure-k",M[s.width])}catch(x){}`;
+export const BOOT_SCRIPT = `try{var s=JSON.parse(localStorage.getItem("${SETTINGS_KEY}")||"{}"),e=document.documentElement,t=s.theme||"auto";if(t==="auto")t=matchMedia("(prefers-color-scheme: dark)").matches?"night":"paper";e.dataset.webkit=window.nsh?"true":"false";e.dataset.theme=t;var C=${JSON.stringify(THEME_BG)};if(C[t]&&document.querySelectorAll&&document.head){var ms=document.querySelectorAll('meta[name="theme-color"]');if(ms.length){ms.forEach(function(n){n.content=C[t]})}else{var mc=document.createElement("meta");mc.name="theme-color";mc.content=C[t];document.head.appendChild(mc)}}e.dataset.lang=s.uiLanguage==="zh"?"zh":"en";e.lang=e.dataset.lang;e.dataset.pen=s.pen||"vermilion";var m=/^\\/read\\/([^/]+)\\/?$/.exec(location.pathname),f=m?localStorage.getItem("${BOOK_FACE_PREFIX}"+decodeURIComponent(m[1])):null;if(${JSON.stringify(FACES.map(f => f.key))}.includes(f))s.face=f;try{if(m)Object.assign(s,(${cleanBookSettings.toString()})(JSON.parse(localStorage.getItem("${BOOK_SETTINGS_PREFIX}"+decodeURIComponent(m[1]))||"{}")))}catch(_){}e.dataset.face=s.face||"serif";e.dataset.align=s.align||"left";e.dataset.paras=s.paras||"spaced";if(s.size)e.style.setProperty("--read-size",s.size+"px");var L={tight:1.5,normal:1.64,loose:1.82},M={narrow:28,normal:32,wide:37};if(s.leading)e.style.setProperty("--leading",L[s.leading]);if(s.width)e.style.setProperty("--measure-k",M[s.width])}catch(x){}`;
