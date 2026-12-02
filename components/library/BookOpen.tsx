@@ -118,14 +118,14 @@ export function BookOpen({
       if (!g.wide) {
         // A portrait cover turns around the left spine until edge-on, without sweeping offscreen.
         animations.push(
-          b.animate([{ transform: T(0, 12, .96, -g.D / 2, 0), opacity: 0 }, { transform: end, opacity: 1 }], { duration: 480, easing: ease, fill: "both" }),
-          c.animate([{ transform: `${coverZ} rotateY(0deg)` }, { transform: opened }], { duration: 850, delay: 220, easing: easeInOut, fill: "both" }),
+          b.animate([{ transform: T(0, 10, .97, -g.D / 2, 0), opacity: 0 }, { transform: end, opacity: 1 }], { duration: 240, easing: ease, fill: "both" }),
+          c.animate([{ transform: `${coverZ} rotateY(0deg)` }, { transform: opened }], { duration: 360, delay: 80, easing: easeInOut, fill: "both" }),
         );
       } else {
-        const delay = origin.kind === "spine" ? 700 : 500;
-        const opts: KeyframeAnimationOptions = { duration: 780, delay, easing: easeInOut, fill: "both" };
+        const delay = origin.kind === "spine" ? 180 : 120;
+        const opts: KeyframeAnimationOptions = { duration: 340, delay, easing: easeInOut, fill: "both" };
         animations.push(
-          b.animate(flight(g, origin), { duration: origin.kind === "spine" ? 840 : 660, fill: "both" }),
+          b.animate(flight(g, origin), { duration: origin.kind === "spine" ? 360 : 280, fill: "both" }),
           c.animate([{ transform: `${coverZ} rotateY(0deg)` }, { transform: opened }], opts),
           s.animate([{ transform: "translateX(0px)" }, { transform: shifted }], opts),
         );
@@ -225,7 +225,7 @@ export function BookOpen({
     if (closing.current) return;
     closing.current = true;
     setPhase("leaving");
-    readTimer.current = setTimeout(() => onRead(book), reduce || desktop ? 0 : 360);
+    readTimer.current = setTimeout(() => onRead(book), reduce || desktop ? 0 : 90);
   };
 
   const reading = book.pct > 0 && book.pct < 1;

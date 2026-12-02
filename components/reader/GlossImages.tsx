@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Cloud, Download, Expand, ImageIcon, RotateCw, Sparkles, X, ZoomIn, ZoomOut } from "lucide-react";
 import { openKeyMenu } from "@/lib/ask";
@@ -36,9 +36,9 @@ function FigureItem({
   compact?: boolean;
 }) {
   const { t } = useI18n();
-  const userSub = useGoogleAuth((s) => s.user?.sub ?? "");
-  const syncAt = useSyncStatus((s) => s.at);
   const [url, setUrl] = useState<string | null>(() => cachedGlossImageUrl(image.id));
+  const userSub = useGoogleAuth((s) => (url ? "" : s.user?.sub ?? ""));
+  const syncAt = useSyncStatus((s) => (url ? 0 : s.state === "synced" ? s.at : 0));
   const [missing, setMissing] = useState(false);
   const [open, setOpen] = useState(false);
   const [zoomed, setZoomed] = useState(false);
@@ -300,10 +300,10 @@ function FigureItem({
   );
 }
 
-function ThumbTile({ articleId, image, single }: { articleId: string; image: GlossImage; single: boolean }) {
-  const userSub = useGoogleAuth((s) => s.user?.sub ?? "");
-  const syncAt = useSyncStatus((s) => s.at);
+const ThumbTile = memo(function ThumbTile({ articleId, image, single }: { articleId: string; image: GlossImage; single: boolean }) {
   const [url, setUrl] = useState<string | null>(() => cachedGlossImageUrl(image.id));
+  const userSub = useGoogleAuth((s) => (url ? "" : s.user?.sub ?? ""));
+  const syncAt = useSyncStatus((s) => (url ? 0 : s.state === "synced" ? s.at : 0));
 
   useEffect(() => {
     let cancelled = false;
@@ -340,7 +340,7 @@ function ThumbTile({ articleId, image, single }: { articleId: string; image: Glo
       )}
     </div>
   );
-}
+});
 
 /** Compact thumbnail strip rendered inside collapsed margin cards that contain illustrations. */
 export function GlossImageThumbs({ articleId, images }: { articleId: string; images: GlossImage[] }) {

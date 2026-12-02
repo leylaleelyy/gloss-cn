@@ -512,6 +512,8 @@ export const useStore = create<State>((set, get) => ({
   replaceText: async (a, words) => {
     if (!(await saveDoc(a))) return false;
     set((st) => {
+      const removedImages = (st.glosses[a.id] ?? []).flatMap((g) => g.turns.flatMap((t) => t.images?.map((img) => img.id) ?? []));
+      if (removedImages.length) forgetGlossImages(removedImages);
       const rest = <T,>(m: Record<string, T>) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== a.id)) as Record<string, T>;
       return {
         library: st.library.map((x) => (x.id === a.id ? { ...x, words, rev: (x.rev ?? 0) + 1, docAt: Date.now() } : x)),
@@ -592,6 +594,15 @@ export const useStore = create<State>((set, get) => ({
 
       const highlights = merge(st.highlights, c.highlights);
       const glosses = merge(st.glosses, c.glosses, (g) => g.turns.some((t) => t.streaming || t.generatingImage));
+      if (glosses !== st.glosses && c.glosses?.length) {
+        const deletedImages: string[] = [];
+        for (const r of c.glosses) {
+          if (!r.deleted && r.data) continue;
+          const prev = (st.glosses[r.articleId] ?? []).find((g) => g.id === r.id);
+          if (prev) deletedImages.push(...prev.turns.flatMap((t) => t.images?.map((img) => img.id) ?? []));
+        }
+        if (deletedImages.length) forgetGlossImages(deletedImages);
+      }
       const briefs = byArticle(st.briefs, c.briefs);
       // Never rewind a newer local reading position with an older remote progress row.
       const progress = byArticle(st.progress, c.progress, (local, remote) => Boolean(remote && local.at > remote.at));
@@ -754,7 +765,54 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
   }
 }
 
+const DOC_CACHE_MAX = 3;
+const DOC_CACHE_MAX_BYTES = 10_000_000;
+const docCache = new Map<string, { doc: Article; bytes: number }>();
+const docInflight = new Map<string, Promise<Article | null>>();
+let docCacheBytes = 0;
+
+function estimateArticleBytes(a: Article): number {
+  let bytes = 256 + (a.title?.length ?? 0) + (a.image?.length ?? 0);
+  for (const b of a.blocks) {
+    bytes += 48 + (b.src?.length ?? 0);
+    if (b.runs) for (const r of b.runs) bytes += 16 + r.text.length + (r.href?.length ?? 0);
+    if (b.rows) for (const row of b.rows) for (const cell of row) bytes += 6 + cell.length;
+  }
+  return bytes;
+}
+
+function cacheDoc(a: Article) {
+  const prev = docCache.get(a.id);
+  if (prev) {
+    docCacheBytes -= prev.bytes;
+    docCache.delete(a.id);
+  }
+  const bytes = prev?.doc === a ? prev.bytes : estimateArticleBytes(a);
+  docCache.set(a.id, { doc: a, bytes });
+  docCacheBytes += bytes;
+  // Evict oldest entries when count or total RAM exceeds budget, keeping at least the active doc.
+  while (docCache.size > 1 && (docCache.size > DOC_CACHE_MAX || docCacheBytes > DOC_CACHE_MAX_BYTES)) {
+    const oldest = docCache.keys().next().value;
+    if (!oldest) break;
+    const entry = docCache.get(oldest);
+    if (entry) docCacheBytes -= entry.bytes;
+    docCache.delete(oldest);
+  }
+}
+
+/** Synchronous hit for a recently opened or preloaded text so Reader renders on frame 1. */
+export function peekDoc(id: string): Article | null {
+  return docCache.get(id)?.doc ?? null;
+}
+
+/** Warm IndexedDB into RAM ahead of navigation (e.g. while the library book card opens). */
+export function primeDoc(id: string): void {
+  if (docCache.has(id) || docInflight.has(id)) return;
+  void loadDoc(id);
+}
+
 export async function saveDoc(a: Article): Promise<boolean> {
+  cacheDoc(a);
   try {
     await tx("readwrite", (s) => s.put(a, a.id));
     return true;
@@ -769,31 +827,56 @@ export async function saveDoc(a: Article): Promise<boolean> {
 }
 
 export async function loadDoc(id: string): Promise<Article | null> {
-  try {
-    const a = await tx<Article | undefined>("readonly", (s) => s.get(id));
-    if (a) return a;
-  } catch {}
-  let legacy: Article | null = null;
-  try {
-    const raw = localStorage.getItem(DOC_PREFIX + id);
-    legacy = raw ? (JSON.parse(raw) as Article) : null;
-  } catch {}
-  if (legacy) {
-    try {
-      await tx("readwrite", (s) => s.put(legacy, id));
-      localStorage.removeItem(DOC_PREFIX + id);
-    } catch {}
+  const cached = docCache.get(id);
+  if (cached) {
+    cacheDoc(cached.doc);
+    return cached.doc;
   }
-  return legacy;
+  const pending = docInflight.get(id);
+  if (pending) return pending;
+
+  const task = (async () => {
+    try {
+      const a = await tx<Article | undefined>("readonly", (s) => s.get(id));
+      if (a) {
+        cacheDoc(a);
+        return a;
+      }
+    } catch {}
+    let legacy: Article | null = null;
+    try {
+      const raw = localStorage.getItem(DOC_PREFIX + id);
+      legacy = raw ? (JSON.parse(raw) as Article) : null;
+    } catch {}
+    if (legacy) {
+      cacheDoc(legacy);
+      try {
+        await tx("readwrite", (s) => s.put(legacy, id));
+        localStorage.removeItem(DOC_PREFIX + id);
+      } catch {}
+    }
+    return legacy;
+  })().finally(() => docInflight.delete(id));
+
+  docInflight.set(id, task);
+  return task;
 }
 
-/** Moves every text an older build left in localStorage into IndexedDB, freeing room for notes. */
+const DOCS_MIGRATED_KEY = "gloss:docs-migrated";
+
+/** Moves every text an older build left in localStorage into IndexedDB, once. */
 async function migrateDocs() {
+  try {
+    if (localStorage.getItem(DOCS_MIGRATED_KEY) === "1") return;
+  } catch {}
   let ids: string[] = [];
   try {
     ids = Object.keys(localStorage).filter((k) => k.startsWith(DOC_PREFIX)).map((k) => k.slice(DOC_PREFIX.length));
   } catch {}
   for (const id of ids) await loadDoc(id);
+  try {
+    localStorage.setItem(DOCS_MIGRATED_KEY, "1");
+  } catch {}
 }
 
 /** Keep an imported PDF's original file, by its article id. */
@@ -815,8 +898,16 @@ export async function loadPdf(id: string): Promise<Blob | null> {
   }
 }
 
+function evictDoc(id: string) {
+  const entry = docCache.get(id);
+  if (!entry) return;
+  docCacheBytes = Math.max(0, docCacheBytes - entry.bytes);
+  docCache.delete(id);
+}
+
 /** Forget this device's copy of a text (not its PDF): it changed elsewhere and is fetched again on open. */
 export async function forgetDoc(id: string) {
+  evictDoc(id);
   try {
     localStorage.removeItem(DOC_PREFIX + id);
   } catch {}
@@ -826,6 +917,7 @@ export async function forgetDoc(id: string) {
 }
 
 async function dropDoc(id: string) {
+  evictDoc(id);
   try {
     localStorage.removeItem(DOC_PREFIX + id);
   } catch {}

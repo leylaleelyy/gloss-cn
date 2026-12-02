@@ -48,12 +48,36 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
   }
 }
 
+const MAX_CACHED_URLS = 80;
 const urls = new Map<string, string>();
 const mimes = new Map<string, string>();
 const inflight = new Map<string, Promise<string | null>>();
 const uploading = new Map<string, Promise<string | null>>();
 
-export const cachedGlossImageUrl = (id: string): string | null => urls.get(id) ?? null;
+function rememberUrl(id: string, url: string, mime?: string) {
+  const prev = urls.get(id);
+  if (prev && prev !== url) URL.revokeObjectURL(prev);
+  urls.delete(id);
+  urls.set(id, url);
+  if (mime) mimes.set(id, mime);
+  while (urls.size > MAX_CACHED_URLS) {
+    const oldest = urls.keys().next().value;
+    if (!oldest) break;
+    const oldUrl = urls.get(oldest);
+    if (oldUrl) URL.revokeObjectURL(oldUrl);
+    urls.delete(oldest);
+    mimes.delete(oldest);
+  }
+}
+
+export const cachedGlossImageUrl = (id: string): string | null => {
+  const hit = urls.get(id);
+  if (!hit) return null;
+  // Touch LRU so visible images stay pinned while old images from other books evict cleanly.
+  urls.delete(id);
+  urls.set(id, hit);
+  return hit;
+};
 export const cachedGlossImageMime = (id: string): string | null => mimes.get(id) ?? null;
 export const glossAssetIdFor = (id: string): string => `gloss-${id}`;
 
@@ -101,10 +125,17 @@ async function compactImage(blob: Blob, mime: string, base64: string): Promise<{
         const canvas = document.createElement("canvas");
         canvas.width = width;
         canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) break;
-        ctx.drawImage(bitmap, 0, 0, width, height);
-        const outBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, pass.type, pass.quality));
+        let outBlob: Blob | null = null;
+        try {
+          const ctx = canvas.getContext("2d");
+          if (!ctx) break;
+          ctx.drawImage(bitmap, 0, 0, width, height);
+          outBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, pass.type, pass.quality));
+        } finally {
+          // Explicitly drop backing store so Safari/WebKit releases GPU surface immediately.
+          canvas.width = 0;
+          canvas.height = 0;
+        }
         if (!outBlob) continue;
         if (outBlob.size < best.blob.size || best.base64.length > MAX_UPLOAD_BASE64) {
           const outBase64 = await blobToBase64(outBlob);
@@ -187,11 +218,8 @@ export async function saveGlossImage(
   const compacted = await compactImage(rawBlob, mime, base64);
   await tx("readwrite", (s) => s.put(compacted.blob, id));
 
-  const old = urls.get(id);
-  if (old) URL.revokeObjectURL(old);
   const url = URL.createObjectURL(compacted.blob);
-  urls.set(id, url);
-  mimes.set(id, compacted.mime);
+  rememberUrl(id, url, compacted.mime);
 
   const uploaded = await postAsset(articleId, id, compacted.mime, compacted.base64);
   return { url, ...(uploaded ? { assetId: uploaded } : {}) };
@@ -229,8 +257,7 @@ export async function loadGlossImage(articleId: string, id: string, assetId?: st
     }
     if (!blob) return null;
     const url = URL.createObjectURL(blob);
-    urls.set(id, url);
-    if (blob.type) mimes.set(id, blob.type);
+    rememberUrl(id, url, blob.type || undefined);
     return url;
   })().finally(() => inflight.delete(id));
 

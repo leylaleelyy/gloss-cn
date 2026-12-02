@@ -25,6 +25,21 @@ export function observeInlineWiseHints(root: HTMLElement) {
   root.querySelectorAll('[data-block]').forEach(block => observer.observe(block));
   const mutations = new MutationObserver(changes => {
     for (const change of changes) {
+      if (change.target === root) {
+        if (change.addedNodes.length) {
+          change.addedNodes.forEach(node => { if (node instanceof Element && node.hasAttribute('data-block')) observer.observe(node); });
+        }
+        if (change.removedNodes.length) {
+          change.removedNodes.forEach(node => {
+            if (node instanceof Element && node.hasAttribute('data-block')) {
+              observer.unobserve(node);
+              near.delete(node);
+              queue.delete(node);
+            }
+          });
+        }
+        continue;
+      }
       const block = (change.target instanceof Element ? change.target : change.target.parentElement)?.closest('[data-block]');
       if (block && near.has(block)) schedule(block);
     }
@@ -38,5 +53,15 @@ export function observeInlineWiseHints(root: HTMLElement) {
   settings.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'data-face', 'data-size'] });
   document.fonts?.ready.then(refresh).catch(() => {});
   document.fonts?.addEventListener('loadingdone', refresh);
-  return () => { stopped = true; observer.disconnect(); mutations.disconnect(); resize.disconnect(); settings.disconnect(); cancelAnimationFrame(frame); document.fonts?.removeEventListener('loadingdone', refresh); };
+  return () => {
+    stopped = true;
+    observer.disconnect();
+    mutations.disconnect();
+    resize.disconnect();
+    settings.disconnect();
+    cancelAnimationFrame(frame);
+    near.clear();
+    queue.clear();
+    document.fonts?.removeEventListener('loadingdone', refresh);
+  };
 }

@@ -55,11 +55,28 @@ const MAX_BODY = 15_000_000;
 const PULL_TIMEOUT = 30_000;
 const PUSH_TIMEOUT = 120_000;
 
+/** Fast O(blocks) raw-size estimate so huge books skip synchronous JSON.stringify + gzipSync on the main thread. */
+function estimateDocBytes(doc: Article): number {
+  let bytes = 256 + (doc.title?.length ?? 0) + (doc.image?.length ?? 0);
+  for (const b of doc.blocks) {
+    bytes += 48 + (b.src?.length ?? 0);
+    if (b.runs) {
+      for (const r of b.runs) bytes += 16 + r.text.length + (r.href?.length ?? 0);
+    }
+    if (b.rows) {
+      for (const row of b.rows) for (const cell of row) bytes += 6 + cell.length;
+    }
+    if (bytes > MAX_SYNC_RAW) return bytes;
+  }
+  return bytes;
+}
+
 /**
  * A text long enough to compress rides as gzipped base64 so it fits one D1 row.
  * Returns null when the text is too big to sync at all.
  */
 function packDoc(doc: Article, docAt?: number): { doc: unknown; docAt: number } | null {
+  if (estimateDocBytes(doc) > MAX_SYNC_RAW) return null;
   const text = JSON.stringify(doc);
   if (text.length > MAX_SYNC_RAW) return null;
   const at = docAt ?? Date.now();
@@ -140,26 +157,31 @@ function snapshot(): Snapshot {
 }
 
 /** Pages that want arrivals as they happen, and how to tell the running sync. */
-let watchers = 0;
-let poke: (() => void) | null = null;
+let shelfWatchers = 0;
+let readingWatchers = 0;
+let poke: ((minAgeMs?: number) => void) | null = null;
 const WATCH_MS = 8000;
 const MAX_WATCH_MS = 20_000;
+const READING_POLL_MS = 60_000;
 
 /** Pull now and every few seconds while the returned stop hasn't been called. */
 export function watchShelf(): () => void {
-  watchers++;
-  poke?.();
+  shelfWatchers++;
+  poke?.(3000);
   return () => {
-    watchers--;
+    shelfWatchers = Math.max(0, shelfWatchers - 1);
   };
 }
 
-/** Keep reading progress, highlights and glosses synced while reading a book. */
+/** Gently keep reading progress, highlights and glosses synced without blocking initial book render. */
 export function watchReading(): () => void {
-  watchers++;
-  poke?.();
+  readingWatchers++;
+  const initial = setTimeout(() => {
+    if (readingWatchers > 0) poke?.(12_000);
+  }, 900);
   return () => {
-    watchers--;
+    clearTimeout(initial);
+    readingWatchers = Math.max(0, readingWatchers - 1);
   };
 }
 
@@ -191,43 +213,71 @@ export function startSync(userId: string) {
   };
 
   let stopped = false;
+  let syncInFlight = false;
+  let pushInFlight = false;
+  let pushQueued = false;
+  let imageUploadInFlight = false;
+  const imageUploadCooldown = new Map<string, number>();
   // One operation at a time: a pull never lands in the middle of a push.
   let chain: Promise<unknown> = Promise.resolve();
   const serial = (fn: () => Promise<void>) => (chain = chain.then(() => (stopped ? undefined : fn())).catch(() => {}));
 
-  async function ensureGlossImagesUploaded() {
+  /** Background pass: upload any offline/pre-sign-in generated illustrations without blocking metadata sync. */
+  function scheduleImageUploads() {
+    if (stopped || imageUploadInFlight || document.visibilityState === "hidden") return;
+    const now = Date.now();
     const st = useStore.getState();
+    const jobs: { aid: string; glossId: string; imgId: string }[] = [];
     for (const [aid, list] of Object.entries(st.glosses)) {
       for (const g of list) {
         if (g.turns.some((t) => t.streaming || t.generatingImage)) continue;
-        const missing = g.turns.flatMap((t) => (t.images ?? []).filter((img) => !img.assetId));
-        if (!missing.length) continue;
-        const uploaded = new Map<string, string>();
-        for (const img of missing) {
-          const assetId = await uploadGlossImage(aid, img.id);
-          if (assetId) uploaded.set(img.id, assetId);
+        for (const t of g.turns) {
+          for (const img of t.images ?? []) {
+            if (img.assetId) continue;
+            const retryAt = imageUploadCooldown.get(img.id) ?? 0;
+            if (now < retryAt) continue;
+            jobs.push({ aid, glossId: g.id, imgId: img.id });
+          }
         }
-        if (!uploaded.size) continue;
-        useStore.getState().updateGloss(aid, g.id, (cur) => ({
-          ...cur,
-          turns: cur.turns.map((t) =>
-            t.images?.some((img) => uploaded.has(img.id))
-              ? {
-                  ...t,
-                  images: t.images.map((img) => (uploaded.has(img.id) ? { ...img, assetId: uploaded.get(img.id) } : img)),
-                }
-              : t
-          ),
-        }));
       }
     }
+    if (!jobs.length) return;
+    imageUploadInFlight = true;
+    void (async () => {
+      try {
+        for (const job of jobs.slice(0, 4)) {
+          if (stopped || document.visibilityState === "hidden") break;
+          const assetId = await uploadGlossImage(job.aid, job.imgId);
+          if (stopped) break;
+          if (assetId) {
+            imageUploadCooldown.delete(job.imgId);
+            useStore.getState().updateGloss(job.aid, job.glossId, (cur) => ({
+              ...cur,
+              turns: cur.turns.map((t) =>
+                t.images?.some((img) => img.id === job.imgId && !img.assetId)
+                  ? { ...t, images: t.images.map((img) => (img.id === job.imgId ? { ...img, assetId } : img)) }
+                  : t
+              ),
+            }));
+          } else {
+            // Back off 5 minutes before retrying a failed or missing local blob.
+            imageUploadCooldown.set(job.imgId, Date.now() + 5 * 60_000);
+            if (imageUploadCooldown.size > 200) {
+              const cutoff = Date.now();
+              for (const [k, until] of imageUploadCooldown) if (until <= cutoff) imageUploadCooldown.delete(k);
+            }
+          }
+        }
+      } finally {
+        imageUploadInFlight = false;
+      }
+    })();
   }
 
-  async function push() {
-    setSyncStatus("syncing");
+  async function push(standalone = true) {
+    if (standalone) setSyncStatus("syncing");
     let deletionsApproved = false;
     try {
-    await ensureGlossImagesUploaded();
     const { entities, busy } = snapshot();
     const learningUnavailable = Boolean(useLearning.getState().error);
     const pendingDeletes = pendingArticleDeletions();
@@ -244,30 +294,41 @@ export function startSync(userId: string) {
         // also travels when it is small enough, so another device can read it;
         // a longer one stays here and the other device offers an upload instead.
         if (c === "articles" && (e.data as { origin?: string }).origin !== "sample") {
-          const item = e.data as { docAt?: number };
+          const item = e.data as { docAt?: number; words?: number };
           const textChanged = item.docAt !== seenEntry?.[3];
           // Open the text only once, or after it was replaced here.
           if (docState === 0 || textChanged) {
-            const doc = await loadDoc(id);
-            if (doc) {
-              const packed = packDoc(doc, item.docAt);
-              if (packed) {
-                row ??= { id, articleId: e.articleId, data: e.data };
-                row.data = { ...(e.data as Record<string, unknown>), docAt: packed.docAt };
-                row.doc = packed.doc;
-                docState = 1;
-                docAt = packed.docAt;
-              } else {
-                docState = 2;
-                docAt = item.docAt ?? seenEntry?.[3];
+            // Huge books (> 300k words) cannot fit in a single D1 row; skip opening them from IndexedDB.
+            if ((item.words ?? 0) > 300_000) {
+              docState = 2;
+              docAt = item.docAt ?? seenEntry?.[3];
+            } else {
+              const doc = await loadDoc(id);
+              if (doc) {
+                const packed = packDoc(doc, item.docAt);
+                if (packed) {
+                  row ??= { id, articleId: e.articleId, data: e.data };
+                  row.data = { ...(e.data as Record<string, unknown>), docAt: packed.docAt };
+                  row.doc = packed.doc;
+                  docState = 1;
+                  docAt = packed.docAt;
+                } else {
+                  docState = 2;
+                  docAt = item.docAt ?? seenEntry?.[3];
+                }
               }
             }
             // No local copy (a shelf entry pulled from another device): leave
             // the decision open; this device has nothing to upload.
           }
         }
-        // A decision alone still needs a row, so the baseline remembers it and
-        // a long book is not opened and measured on every push.
+        // Record oversized-book decision directly in the baseline without forcing a network row if nothing else changed.
+        if (!row && c === "articles" && docState === 2 && seenEntry) {
+          base.seen.articles[id] = [seenEntry[0], seenEntry[1], 2, docAt];
+          save();
+          continue;
+        }
+        // A decision alone still needs a row when the article is not yet in baseline.
         if (!row && c === "articles" && docState !== (seenEntry?.[2] ?? 0)) row = { id, articleId: e.articleId, data: e.data };
         if (!row) continue;
         rows.push({ c, row, key: stableCached(row.data), size: JSON.stringify(row).length, docState, docAt });
@@ -284,7 +345,8 @@ export function startSync(userId: string) {
     }
     if (!rows.length) {
       clearArticleDeletions([...pendingDeletes].filter((id) => !entities.articles.has(id)));
-      setSyncStatus("synced");
+      if (standalone) setSyncStatus("synced");
+      scheduleImageUploads();
       return;
     }
 
@@ -342,15 +404,16 @@ export function startSync(userId: string) {
     }
     await flush();
     clearArticleDeletions(pendingDeletes);
-    setSyncStatus("synced");
+    if (standalone) setSyncStatus("synced");
+    scheduleImageUploads();
     } catch (error) {
       setSyncStatus("error", error instanceof Error ? error.message : "Sync failed");
       throw error;
     }
   }
 
-  async function pull() {
-    setSyncStatus("syncing");
+  async function pull(standalone = true) {
+    if (standalone) setSyncStatus("syncing");
     try {
     const q = base.since ? `?since=${encodeURIComponent(new Date(Date.parse(base.since) - OVERLAP_MS).toISOString())}` : "";
     const res = await fetchWithTimeout(`/api/sync${q}`, { headers: googleAuthHeaders() }, PULL_TIMEOUT);
@@ -442,37 +505,63 @@ export function startSync(userId: string) {
     }
     base.since = now;
     save();
+    lastPull = Date.now();
     quietPolls = changedRows ? 0 : Math.min(6, quietPolls + 1);
     interval = Math.min(MAX_WATCH_MS, WATCH_MS + quietPolls * 2000);
-    setSyncStatus("synced");
+    if (standalone) setSyncStatus("synced");
     } catch (error) {
       setSyncStatus("error", error instanceof Error ? error.message : "Sync failed");
       throw error;
     }
   }
 
-  const sync = () => serial(async () => {
-    setSyncStatus("syncing");
-    try {
-      // Vocabulary lives in its own IndexedDB store; a push must not run before it is read.
-      await hydrateLearning();
-      await pull();
-      // Fold texts that arrived under different ids on different devices and wait
-      // for copied local documents to land before pushing the duplicate deletions.
-      useStore.getState().dedupeLibrary();
-      await flushDocMigrations();
-      await push();
-      setSyncStatus("synced");
-    } catch (e) {
-      setSyncStatus("error", e instanceof Error ? e.message : "Sync failed");
-      throw e;
+  const sync = () => {
+    if (syncInFlight) return;
+    syncInFlight = true;
+    void serial(async () => {
+      setSyncStatus("syncing");
+      try {
+        // Vocabulary lives in its own IndexedDB store; a push must not run before it is read.
+        await hydrateLearning();
+        await pull(false);
+        // Fold texts that arrived under different ids on different devices and wait
+        // for copied local documents to land before pushing the duplicate deletions.
+        useStore.getState().dedupeLibrary();
+        await flushDocMigrations();
+        await push(false);
+        setSyncStatus("synced");
+      } catch (e) {
+        setSyncStatus("error", e instanceof Error ? e.message : "Sync failed");
+        throw e;
+      } finally {
+        syncInFlight = false;
+      }
+    });
+  };
+
+  const runPush = () => {
+    if (pushInFlight) {
+      pushQueued = true;
+      return;
     }
-  });
+    pushInFlight = true;
+    void serial(async () => {
+      try {
+        await push(true);
+      } finally {
+        pushInFlight = false;
+        if (pushQueued && !stopped) {
+          pushQueued = false;
+          schedule();
+        }
+      }
+    });
+  };
 
   let timer: ReturnType<typeof setTimeout> | null = null;
   const schedule = () => {
     if (timer) clearTimeout(timer);
-    timer = setTimeout(() => serial(push), 2000);
+    timer = setTimeout(runPush, 2000);
   };
   const unsubscribe = useStore.subscribe((st, prev) => {
     if (!st.hydrated) return;
@@ -491,21 +580,24 @@ export function startSync(userId: string) {
   let quietPolls = 0;
   let interval = WATCH_MS;
   const pullIfStale = (ms: number) => {
-    if (document.visibilityState === "hidden" || Date.now() - lastPull < ms) return;
+    if (syncInFlight || document.visibilityState === "hidden" || Date.now() - lastPull < ms) return;
     lastPull = Date.now();
     sync();
   };
   const onVisible = () => {
-    if (document.visibilityState === "hidden") serial(push);
-    else pullIfStale(watchers ? Math.min(interval, 4000) : 10_000);
+    if (document.visibilityState === "hidden") runPush();
+    else pullIfStale(shelfWatchers ? Math.min(interval, 4000) : 15_000);
   };
-  const onFocus = () => pullIfStale(4000);
+  const onFocus = () => pullIfStale(shelfWatchers ? 6000 : 25_000);
   const onOnline = () => sync();
   document.addEventListener("visibilitychange", onVisible);
   window.addEventListener("focus", onFocus);
   window.addEventListener("online", onOnline);
-  const ticker = setInterval(() => watchers && pullIfStale(interval), 2000);
-  poke = () => pullIfStale(2500);
+  const ticker = setInterval(() => {
+    if (shelfWatchers > 0) pullIfStale(interval);
+    else if (readingWatchers > 0) pullIfStale(READING_POLL_MS);
+  }, 4000);
+  poke = (minAgeMs = 3000) => pullIfStale(minAgeMs);
 
   lastPull = Date.now();
   sync();
@@ -518,6 +610,7 @@ export function startSync(userId: string) {
       unsubscribeLearning();
       if (timer) clearTimeout(timer);
       clearInterval(ticker);
+      imageUploadCooldown.clear();
       poke = null;
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onFocus);

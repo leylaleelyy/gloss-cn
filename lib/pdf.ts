@@ -237,14 +237,20 @@ export function stitchBlocks(blocks: Block[]): Block[] {
 /** A rendered page, shrunk and re-encoded as JPEG, so a scan at full resolution is not megabytes on the wire. */
 async function pageImage(png: Uint8Array): Promise<string> {
   const bmp = await createImageBitmap(new Blob([png as BlobPart], { type: "image/png" }));
-  const k = Math.min(1, VISION_PX / Math.max(bmp.width, bmp.height));
-  const canvas = new OffscreenCanvas(Math.round(bmp.width * k), Math.round(bmp.height * k));
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#fff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-  bmp.close();
+  let canvas: OffscreenCanvas;
+  try {
+    const k = Math.min(1, VISION_PX / Math.max(bmp.width, bmp.height));
+    canvas = new OffscreenCanvas(Math.round(bmp.width * k), Math.round(bmp.height * k));
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  } finally {
+    bmp.close();
+  }
   const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+  canvas.width = 0;
+  canvas.height = 0;
   return await new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result));

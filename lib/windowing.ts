@@ -7,11 +7,11 @@
 
 export type BlockWindow = { start: number; end: number };
 
-export const LONG_BOOK_THRESHOLD = 240;
-export const WINDOW_BEFORE = 40;
-export const WINDOW_AFTER = 120;
-export const WINDOW_STEP = 100;
-export const MAX_WINDOW = 680;
+export const LONG_BOOK_THRESHOLD = 180;
+export const WINDOW_BEFORE = 24;
+export const WINDOW_AFTER = 80;
+export const WINDOW_STEP = 80;
+export const MAX_WINDOW = 420;
 
 export function isWindowedBook(total: number): boolean {
   return total > LONG_BOOK_THRESHOLD;

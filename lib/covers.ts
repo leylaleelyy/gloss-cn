@@ -49,28 +49,60 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
   }
 }
 
+const MAX_COVER_URLS = 120;
 const urls = new Map<string, string>();
+const inflight = new Map<string, Promise<string | null>>();
 
-export const cachedPaintedUrl = (id: string): string | null => urls.get(id) ?? null;
+function rememberCoverUrl(id: string, url: string) {
+  const prev = urls.get(id);
+  if (prev && prev !== url) URL.revokeObjectURL(prev);
+  urls.delete(id);
+  urls.set(id, url);
+  while (urls.size > MAX_COVER_URLS) {
+    const oldest = urls.keys().next().value;
+    if (!oldest) break;
+    const oldUrl = urls.get(oldest);
+    if (oldUrl) URL.revokeObjectURL(oldUrl);
+    urls.delete(oldest);
+  }
+}
+
+export const cachedPaintedUrl = (id: string): string | null => {
+  const hit = urls.get(id);
+  if (!hit) return null;
+  urls.delete(id);
+  urls.set(id, hit);
+  return hit;
+};
 
 /** A painted cover's picture, as an object URL: this device first, then the account. */
 export async function paintedUrl(id: string): Promise<string | null> {
-  const hit = urls.get(id);
+  const hit = cachedPaintedUrl(id);
   if (hit) return hit;
-  let blob = (await tx<Blob>("readonly", (s) => s.get(id))) ?? null;
-  if (!blob) {
-    try {
-      const res = await fetch(`/api/covers/${encodeURIComponent(id)}`, { headers: googleAuthHeaders() });
-      if (res.ok) {
-        blob = await res.blob();
-        await tx("readwrite", (s) => s.put(blob, id));
-      }
-    } catch {}
-  }
-  if (!blob) return null;
-  const url = URL.createObjectURL(blob);
-  urls.set(id, url);
-  return url;
+  const pending = inflight.get(id);
+  if (pending) return pending;
+
+  const task = (async () => {
+    let blob = (await tx<Blob>("readonly", (s) => s.get(id))) ?? null;
+    if (!blob) {
+      try {
+        const res = await fetch(`/api/covers/${encodeURIComponent(id)}`, { headers: googleAuthHeaders() });
+        if (res.ok) {
+          blob = await res.blob();
+          await tx("readwrite", (s) => s.put(blob, id));
+        }
+      } catch {}
+    }
+    if (!blob) return null;
+    const existing = urls.get(id);
+    if (existing) return existing;
+    const url = URL.createObjectURL(blob);
+    rememberCoverUrl(id, url);
+    return url;
+  })().finally(() => inflight.delete(id));
+
+  inflight.set(id, task);
+  return task;
 }
 
 function revokeCoverUrl(id: string) {

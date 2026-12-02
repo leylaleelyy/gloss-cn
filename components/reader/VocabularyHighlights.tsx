@@ -84,11 +84,23 @@ export function VocabularyHighlights({ root, windowKey }: { root: HTMLElement | 
     }
     const observer = new IntersectionObserver(changes => { for (const change of changes) { if (change.isIntersecting) { active.add(change.target); schedule(change.target); } else { active.delete(change.target); queue.delete(change.target); clear(change.target); } } }, { rootMargin: "400px" });
     root.querySelectorAll("[data-block]").forEach(el => observer.observe(el));
-    // Existing annotation spans can be replaced by React, and windowed books mount new blocks as you scroll.
+    // Existing annotation spans can be replaced by React, and windowed books mount/unmount blocks as you scroll.
     const mutations = new MutationObserver(changes => {
       for (const change of changes) {
-        if (change.target === root && change.addedNodes.length) {
-          change.addedNodes.forEach(node => { if (node instanceof Element && node.hasAttribute("data-block")) observer.observe(node); });
+        if (change.target === root) {
+          if (change.addedNodes.length) {
+            change.addedNodes.forEach(node => { if (node instanceof Element && node.hasAttribute("data-block")) observer.observe(node); });
+          }
+          if (change.removedNodes.length) {
+            change.removedNodes.forEach(node => {
+              if (node instanceof Element && node.hasAttribute("data-block")) {
+                observer.unobserve(node);
+                active.delete(node);
+                queue.delete(node);
+                clear(node);
+              }
+            });
+          }
           continue;
         }
         const element = change.target instanceof Element ? change.target : change.target.parentElement;
@@ -98,7 +110,24 @@ export function VocabularyHighlights({ root, windowKey }: { root: HTMLElement | 
       }
     });
     mutations.observe(root, { childList: true, characterData: true, subtree: true });
-    return () => { stopped = true; controller.abort(); release(); leave(); root.removeEventListener("pointermove", move); root.removeEventListener("pointerleave", leave); CSS.highlights.delete("gloss-vocabulary-hover"); root.removeEventListener("click", click, true); observer.disconnect(); mutations.disconnect(); cancelAnimationFrame(frame); CSS.highlights.delete("gloss-vocabulary"); };
+    return () => {
+      stopped = true;
+      controller.abort();
+      release();
+      leave();
+      root.removeEventListener("pointermove", move);
+      root.removeEventListener("pointerleave", leave);
+      CSS.highlights.delete("gloss-vocabulary-hover");
+      root.removeEventListener("click", click, true);
+      observer.disconnect();
+      mutations.disconnect();
+      cancelAnimationFrame(frame);
+      active.clear();
+      queue.clear();
+      ranges.clear();
+      highlight.clear();
+      CSS.highlights.delete("gloss-vocabulary");
+    };
   }, [root, entries, enabled]);
   void windowKey;
   const word = enabled && opened ? entries.find(e => e.id === opened.id && e.status !== "mastered") : undefined;

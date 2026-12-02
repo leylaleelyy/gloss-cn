@@ -12,7 +12,7 @@ import { SAMPLE_QUESTIONS } from "@/lib/samples";
 import { fetchBrief } from "@/lib/ask";
 import { indexArticle } from "@/lib/doc";
 import { fetchText, watchReading } from "@/lib/sync";
-import { flushStorePersistence, loadDoc, useGlosses, useHighlights, useStore, type Anchor, type Highlight } from "@/lib/store";
+import { flushStorePersistence, loadDoc, peekDoc, useGlosses, useHighlights, useStore, type Anchor, type Highlight } from "@/lib/store";
 import { applySettings } from "@/lib/settings";
 import { readingScrollBehavior } from "@/lib/reading-motion";
 import { isClickSuppressedByPencil, isPalmTouch } from "@/lib/pencil";
@@ -40,7 +40,7 @@ import { useI18n } from "@/lib/ui-lang";
 
 export function Reader({ id, initial }: { id: string; initial: Article | null }) {
   const { t } = useI18n();
-  const [article, setArticle] = useState<Article | null>(initial);
+  const [article, setArticle] = useState<Article | null>(() => initial ?? peekDoc(id));
   const [missing, setMissing] = useState(false);
   const [loadPhase, setLoadPhase] = useState<"local" | "remote">("local");
   const hydrate = useStore((s) => s.hydrate);
@@ -405,6 +405,7 @@ function ReaderInner({ article, knownWords }: { article: Article; knownWords?: n
     }),
     [ix, jumpToBlock]
   );
+  useEffect(() => () => { if (peekTimer.current) clearTimeout(peekTimer.current); }, []);
 
   /* ---------------- marks per block ---------------- */
 

@@ -89,6 +89,7 @@ export function Tooltips() {
     // Gone at once: on a click, a scroll, Escape, or when the control goes away.
     const gone = () => {
       clear();
+      if (muted.current && !muted.current.isConnected) muted.current = null;
       if (tipRef.current) hiddenAt.current = Date.now();
       placed.current = null;
       render(null);
@@ -115,6 +116,7 @@ export function Tooltips() {
 
     const over = (e: PointerEvent) => {
       if (e.pointerType === "touch") return;
+      if (muted.current && !muted.current.isConnected) muted.current = null;
       const el = tipped(e.target);
       if (!el) return;
       if (el === muted.current) return tipRef.current && tipRef.current.el !== el ? gone() : undefined;
@@ -123,7 +125,7 @@ export function Tooltips() {
     };
     const out = (e: PointerEvent) => {
       const m = muted.current;
-      if (m && !(e.relatedTarget instanceof Node && m.contains(e.relatedTarget))) muted.current = null;
+      if (m && (!m.isConnected || !(e.relatedTarget instanceof Node && m.contains(e.relatedTarget)))) muted.current = null;
       const from = tipped(e.target);
       if (!from) return;
       const to = tipped(e.relatedTarget);

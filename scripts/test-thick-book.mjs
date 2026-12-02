@@ -12,6 +12,9 @@ import {
   LONG_BOOK_THRESHOLD,
   MAX_WINDOW,
   recenterWindow,
+  WINDOW_AFTER,
+  WINDOW_BEFORE,
+  WINDOW_STEP,
 } from "../lib/windowing.ts";
 
 // 1. Unit tests for bidirectional block windowing.
@@ -22,11 +25,11 @@ assert.deepEqual(initialWindow(120, 50), { start: 0, end: 120 });
 
 const w0 = initialWindow(5000, 0);
 assert.equal(w0.start, 0);
-assert.equal(w0.end, 160);
+assert.equal(w0.end, WINDOW_BEFORE + WINDOW_AFTER);
 
 const wMid = recenterWindow(5000, 3000);
-assert.equal(wMid.start, 2960);
-assert.equal(wMid.end, 3120);
+assert.equal(wMid.start, 3000 - WINDOW_BEFORE);
+assert.equal(wMid.end, 3000 + WINDOW_AFTER);
 
 let w = w0;
 for (let i = 0; i < 10; i++) w = expandWindowDown(w, 5000);
@@ -34,8 +37,8 @@ assert.ok(w.end - w.start <= MAX_WINDOW, "Downward expansion enforces MAX_WINDOW
 assert.ok(w.start > 0, "Trims distant top blocks once past MAX_WINDOW");
 
 const wUp = expandWindowUp(wMid, 5000);
-assert.equal(wUp.start, 2860);
-assert.equal(wUp.end, 3120);
+assert.equal(wUp.start, wMid.start - WINDOW_STEP);
+assert.equal(wUp.end, wMid.end);
 
 // 2. Headless Chromium E2E test with a synthetic 5,000-block thick book.
 const portNum = 3108;

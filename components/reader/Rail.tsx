@@ -6,7 +6,12 @@ import { useReader } from "./context";
 import { readingScrollBehavior } from "@/lib/reading-motion";
 import { useI18n } from "@/lib/ui-lang";
 
-type Geo = { docTop: number; docH: number; blocks: { id: string; top: number; h: number; heading: boolean; fill: number }[] };
+type Geo = {
+  docTop: number;
+  docH: number;
+  blocks: { id: string; top: number; h: number; heading: boolean; fill: number }[];
+  tops: Map<string, number>;
+};
 
 /**
  * A minimap of the whole text. Paragraphs are bars, your highlights are
@@ -44,7 +49,7 @@ function RailImpl({ articleEl, windowed = false, currentBlock = null }: { articl
           fill: Math.min(1, 0.45 + len / 1400),
         });
       }
-      setGeo({ docTop: 0, docH: Math.max(1, total), blocks });
+      setGeo({ docTop: 0, docH: Math.max(1, total), blocks, tops: new Map() });
       setRailH(railRef.current.clientHeight);
       return;
     }
@@ -53,19 +58,27 @@ function RailImpl({ articleEl, windowed = false, currentBlock = null }: { articl
     const docTop = r.top + window.scrollY;
     const all = Array.from(articleEl.querySelectorAll<HTMLElement>("[data-block]"));
     // More bars than screen pixels add DOM/layout work without adding detail.
-    const stride = Math.max(1, Math.ceil(all.length / 300));
-    const blocks = all.filter((_, index) => index % stride === 0 || index === all.length - 1).map((el) => {
+    const stride = Math.max(1, Math.ceil(all.length / 220));
+    const tops = new Map<string, number>();
+    const blocks: Geo["blocks"] = [];
+    for (let index = 0; index < all.length; index++) {
+      const el = all[index];
+      const id = el.dataset.block!;
+      const sampled = index % stride === 0 || index === all.length - 1;
+      if (!sampled) continue;
       const br = el.getBoundingClientRect();
-      const len = (el.textContent ?? "").length;
-      return {
-        id: el.dataset.block!,
-        top: br.top - r.top,
+      const top = br.top - r.top;
+      tops.set(id, top);
+      const len = (ix.texts.get(id) ?? "").length;
+      blocks.push({
+        id,
+        top,
         h: br.height,
         heading: el.dataset.type === "h2" || el.dataset.type === "h3",
         fill: Math.min(1, 0.45 + len / 1400),
-      };
-    });
-    setGeo({ docTop, docH: r.height, blocks });
+      });
+    }
+    setGeo({ docTop, docH: r.height, blocks, tops });
     setRailH(railRef.current.clientHeight);
   }, [articleEl, windowed, ix]);
 
@@ -76,7 +89,6 @@ function RailImpl({ articleEl, windowed = false, currentBlock = null }: { articl
     const ro = new ResizeObserver(schedule);
     if (!windowed && articleEl) {
       ro.observe(articleEl);
-      if (articleEl.parentElement) ro.observe(articleEl.parentElement);
     }
     if (railRef.current) ro.observe(railRef.current);
     document.fonts?.ready.then(schedule).catch(() => {});
@@ -126,10 +138,11 @@ function RailImpl({ articleEl, windowed = false, currentBlock = null }: { articl
       const idx = ix.order.get(blockId);
       return idx !== undefined ? idx * k : null;
     }
-    const b = geo.blocks.find((x) => x.id === blockId);
-    if (b) return b.top * k;
-    const el = articleEl?.querySelector<HTMLElement>(`[data-block="${CSS.escape(blockId)}"]`);
-    return el ? (el.getBoundingClientRect().top + window.scrollY - geo.docTop) * k : null;
+    const exact = geo.tops.get(blockId);
+    if (exact !== undefined) return exact * k;
+    const idx = ix.order.get(blockId);
+    if (idx === undefined) return null;
+    return (idx / Math.max(1, ix.article.blocks.length - 1)) * railH;
   };
 
   const travel = (clientY: number) => {

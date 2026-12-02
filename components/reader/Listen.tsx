@@ -83,6 +83,7 @@ const urls = new Map<number, string>();
 function clip(i: number): Promise<string> {
   let p = clips.get(i);
   if (!p) {
+    const s = session;
     const signal = ctrl?.signal;
     p = fetch("/api/speak", {
       method: "POST",
@@ -95,7 +96,10 @@ function clip(i: number): Promise<string> {
         if (j.code === "need_key") useListen.setState({ needKey: true });
         throw new Error(j.error ?? "The voice did not answer.");
       }
-      const url = URL.createObjectURL(await r.blob());
+      const blob = await r.blob();
+      // Listening was stopped or restarted while fetching: never leak an unrevoked blob URL.
+      if (s !== session) throw new Error("Cancelled");
+      const url = URL.createObjectURL(blob);
       urls.set(i, url);
       return url;
     });

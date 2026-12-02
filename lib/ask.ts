@@ -81,6 +81,8 @@ async function stream(ix: DocIndex, glossId: string, modelKey: ModelKey, illustr
   const update = (fn: (t: Turn) => Turn) => { if (controllers.get(glossId) === ctrl) useStore.getState().updateGloss(articleId, glossId, (x) => lastAssistant(x, fn)); };
 
   const imageSaves: Promise<void>[] = [];
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   try {
     const apiKey = readApiKey();
     const res = await fetch("/api/ask", {
@@ -105,11 +107,10 @@ async function stream(ix: DocIndex, glossId: string, modelKey: ModelKey, illustr
       update((t) => ({ ...t, streaming: false, generatingImage: false, error, needKey }));
       return;
     }
-    const reader = res.body.getReader();
+    reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = "";
     let pending = "";
-    let timer: ReturnType<typeof setTimeout> | null = null;
     const flush = () => {
       timer = null;
       if (!pending) return;
@@ -175,13 +176,21 @@ async function stream(ix: DocIndex, glossId: string, modelKey: ModelKey, illustr
         }
       }
     }
-    if (timer) clearTimeout(timer);
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
     flush();
     if (imageSaves.length) await Promise.all(imageSaves);
   } catch (err) {
+    void reader?.cancel().catch(() => {});
     if (ctrl.signal.aborted) update((t) => ({ ...t, streaming: false, generatingImage: false, error: t.content ? undefined : "Stopped." }));
     else update((t) => ({ ...t, streaming: false, generatingImage: false, error: `Connection lost: ${String(err)}` }));
   } finally {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
     update((t) => ({ ...t, streaming: false, searching: false, generatingImage: false }));
     if (controllers.get(glossId) === ctrl) controllers.delete(glossId);
   }

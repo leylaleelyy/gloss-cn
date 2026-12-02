@@ -1,13 +1,51 @@
 "use client";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { anchorToRange, blockEl } from "@/lib/anchor";
-import { useStore, type Gloss, type Highlight } from "@/lib/store";
+import { useStore, type Anchor, type Gloss, type Highlight } from "@/lib/store";
 import { GlossCard } from "./GlossCard";
 import { NoteCard } from "./NoteCard";
 import { useI18n } from "@/lib/ui-lang";
 
 import { placeMargin, type MarginItem } from "@/lib/margin-layout";
+
+/** Fast anchor top measurement using a prebuilt block map (0 document.querySelector calls per card). */
+function measureAnchorRect(a: Anchor, blockMap: Map<string, HTMLElement>): DOMRect | null {
+  const startBlk = blockMap.get(a.start.b);
+  if (!startBlk) return null;
+  if (a.start.o === 0) return startBlk.getBoundingClientRect();
+  const textNodeRoot = startBlk.querySelector<HTMLElement>(".blk-text");
+  if (!textNodeRoot) return startBlk.getBoundingClientRect();
+  const walker = document.createTreeWalker(textNodeRoot, NodeFilter.SHOW_TEXT);
+  let seen = 0;
+  let startNode: Node | null = null;
+  let startOff = 0;
+  let last: Node | null = null;
+  while (walker.nextNode()) {
+    const n = walker.currentNode;
+    const len = n.textContent?.length ?? 0;
+    if (seen + len >= a.start.o) {
+      startNode = n;
+      startOff = a.start.o - seen;
+      break;
+    }
+    seen += len;
+    last = n;
+  }
+  if (!startNode) {
+    if (!last) return startBlk.getBoundingClientRect();
+    startNode = last;
+    startOff = last.textContent?.length ?? 0;
+  }
+  try {
+    const r = document.createRange();
+    r.setStart(startNode, startOff);
+    const maxLen = startNode.textContent?.length ?? 0;
+    r.setEnd(startNode, Math.min(maxLen, startOff + 1));
+    const rects = r.getClientRects();
+    if (rects.length && rects[0].height > 0) return rects[0];
+  } catch {}
+  return startBlk.getBoundingClientRect();
+}
 
 const CROWD = 88;
 type Layout = { tops: Record<string, number>; anchors: Record<string, number>; mini: Record<string, boolean>; height: number; hintTop: number };
@@ -77,17 +115,22 @@ function MarginImpl({
     if (!col) return;
     const base = col.getBoundingClientRect().top;
     const items: MarginItem[] = [];
+    const blockMap = new Map<string, HTMLElement>();
+    if (articleEl && (shownGlosses.length || shownNotes.length)) {
+      articleEl.querySelectorAll<HTMLElement>("[data-block]").forEach((el) => {
+        if (el.dataset.block) blockMap.set(el.dataset.block, el);
+      });
+    }
     for (const g of shownGlosses) {
       let desired = 0;
       let anchorY = 0;
       if (g.anchor) {
-        const rects = anchorToRange(g.anchor)?.getClientRects();
-        const r = rects && rects.length ? rects[0] : null;
+        const r = measureAnchorRect(g.anchor, blockMap);
         if (!r) continue;
         desired = r.top - base - 6;
         anchorY = r.top - base + r.height / 2;
       } else if (g.at) {
-        const r = blockEl(g.at)?.getBoundingClientRect();
+        const r = blockMap.get(g.at)?.getBoundingClientRect();
         if (!r) continue;
         desired = r.top - base;
         anchorY = r.top - base + 14;
@@ -95,8 +138,7 @@ function MarginImpl({
       items.push({ id: g.id, desired, anchorY, h: cards.current.get(g.id)?.offsetHeight ?? 64, created: g.createdAt, mini: false, group: anchorGroup(g) });
     }
     for (const h of shownNotes) {
-      const rects = anchorToRange(h.anchor)?.getClientRects();
-      const r = rects && rects.length ? rects[0] : null;
+      const r = measureAnchorRect(h.anchor, blockMap);
       if (!r) continue;
       items.push({ id: h.id, desired: r.top - base - 6, anchorY: r.top - base + r.height / 2, h: cards.current.get(h.id)?.offsetHeight ?? 48, created: h.createdAt, mini: false, group: h.id });
     }
@@ -144,17 +186,20 @@ function MarginImpl({
 
   // Keep a single ResizeObserver across streaming token flushes instead of tearing down and re-observing every card at 20fps.
   useEffect(() => {
-    const onResize = () => scheduleRef.current();
+    let disposed = false;
+    const onResize = () => {
+      if (!disposed) scheduleRef.current();
+    };
     const ro = new ResizeObserver(onResize);
     roRef.current = ro;
     if (articleEl) {
       ro.observe(articleEl);
-      if (articleEl.parentElement) ro.observe(articleEl.parentElement);
     }
     for (const el of cards.current.values()) ro.observe(el);
     window.addEventListener("resize", onResize);
     document.fonts?.ready.then(onResize).catch(() => {});
     return () => {
+      disposed = true;
       ro.disconnect();
       roRef.current = null;
       window.removeEventListener("resize", onResize);

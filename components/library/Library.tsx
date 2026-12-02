@@ -14,7 +14,7 @@ import { hideSample, useLibraryPrefs } from "@/lib/library-prefs";
 import { SAMPLES } from "@/lib/samples";
 import { applySettings } from "@/lib/settings";
 import { backfill } from "@/lib/shelving";
-import { useStore } from "@/lib/store";
+import { primeDoc, useStore } from "@/lib/store";
 import { watchShelf } from "@/lib/sync";
 import { AddButton, AddPanel, type AddTab } from "./AddPanel";
 import { Arrivals, type Wave } from "./Arrivals";
@@ -245,6 +245,13 @@ export function Library() {
     },
     [router]
   );
+
+  // Preload both the Next.js route and the book's IndexedDB doc the moment a book is picked up.
+  useEffect(() => {
+    if (!open) return;
+    router.prefetch(`/read/${open.id}`);
+    primeDoc(open.id);
+  }, [open, router]);
 
   const openBook = open ? books.find((b) => b.id === open.id) ?? null : null;
   const first = user?.firstName;
