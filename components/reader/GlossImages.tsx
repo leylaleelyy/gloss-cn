@@ -165,7 +165,7 @@ function FigureItem({
               setOpen(true);
             }}
             aria-label={t("gloss.imageZoom")}
-            className="relative block w-full cursor-zoom-in overflow-hidden bg-sunk/40 text-left focus-visible:outline-none"
+            className="relative flex w-full cursor-zoom-in items-center justify-center overflow-hidden bg-sunk/35 text-left focus-visible:outline-none"
           >
             <img
               src={url}
@@ -173,7 +173,9 @@ function FigureItem({
               loading="lazy"
               decoding="async"
               draggable={false}
-              className={`block w-full object-cover transition-transform duration-300 group-hover/fig:scale-[1.015] ${compact ? "max-h-[200px]" : "max-h-[340px]"}`}
+              className={`mx-auto block h-auto w-auto max-w-full object-contain transition-transform duration-300 group-hover/fig:scale-[1.01] ${
+                compact ? "max-h-[min(42dvh,320px)]" : "max-h-[min(56dvh,480px)]"
+              }`}
             />
             <span
               aria-hidden
@@ -184,7 +186,7 @@ function FigureItem({
             </span>
           </button>
         ) : (
-          <div className="gloss-figure-loading aspect-square w-full" aria-hidden />
+          <div className="gloss-figure-loading h-[200px] w-full" aria-hidden />
         )}
         {(image.caption || url) && (
           <figcaption className="flex items-center justify-between gap-2 border-t border-rule px-2.5 py-1.5 text-[12px] leading-snug text-ink-3">
@@ -285,9 +287,9 @@ function FigureItem({
                   className={
                     zoomed
                       ? "max-w-none cursor-zoom-out rounded-xl shadow-2xl"
-                      : "max-h-[calc(100dvh-110px)] max-w-[min(94vw,1120px)] cursor-zoom-in rounded-xl object-contain shadow-2xl"
+                      : "h-auto w-auto max-h-[calc(100dvh-120px)] max-w-full cursor-zoom-in rounded-xl object-contain shadow-2xl"
                   }
-                  style={zoomed ? { width: "min(180vw, 1800px)", height: "auto" } : undefined}
+                  style={zoomed ? { width: "min(200vw, 1800px)", height: "auto" } : undefined}
                 />
               </div>
             </div>
@@ -320,8 +322,8 @@ function ThumbTile({ articleId, image, single }: { articleId: string; image: Glo
 
   return (
     <div
-      className={`overflow-hidden rounded-[8px] border border-rule bg-sunk/50 ${
-        single ? "h-[84px] w-full" : "h-[64px] min-w-0 flex-1"
+      className={`flex items-center justify-center overflow-hidden rounded-[8px] border border-rule bg-sunk/40 ${
+        single ? "h-[116px] w-full p-1" : "h-[76px] min-w-0 flex-1 p-0.5"
       }`}
     >
       {url ? (
@@ -331,10 +333,10 @@ function ThumbTile({ articleId, image, single }: { articleId: string; image: Glo
           loading="lazy"
           decoding="async"
           draggable={false}
-          className="h-full w-full object-cover"
+          className="h-full w-auto max-w-full rounded-[5px] object-contain"
         />
       ) : (
-        <div className="gloss-figure-loading h-full w-full" aria-hidden />
+        <div className="gloss-figure-loading h-full w-full rounded-[5px]" aria-hidden />
       )}
     </div>
   );
@@ -351,7 +353,7 @@ export function GlossImageThumbs({ articleId, images }: { articleId: string; ima
         <ThumbTile key={img.id} articleId={articleId} image={img} single={shown.length === 1} />
       ))}
       {extra > 0 && (
-        <span className="grid h-[64px] w-9 shrink-0 place-items-center rounded-[8px] border border-rule bg-sunk text-[11px] font-medium tabular-nums text-ink-3">
+        <span className="grid h-[76px] w-9 shrink-0 place-items-center rounded-[8px] border border-rule bg-sunk text-[11px] font-medium tabular-nums text-ink-3">
           +{extra}
         </span>
       )}

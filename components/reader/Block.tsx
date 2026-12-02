@@ -4,7 +4,7 @@ import { Fragment, memo, useEffect, useState, type ReactNode } from "react";
 import { useWiseHints } from "./WordWise";
 import type { WiseHint } from "@/lib/word-wise";
 import { startGloss } from "@/lib/ask";
-import { googleAuthHeaders } from "@/lib/google-auth";
+import { googleAuthHeaders, useGoogleAuth } from "@/lib/google-auth";
 import { useReader } from "./context";
 import { t as translate, type UILanguage } from "@/lib/ui-lang";
 import { MessageCirclePlus, ScanEye } from "lucide-react";
@@ -144,6 +144,7 @@ function repairSrc(src: string): string {
 
 function Picture({ src, alt, blockId }: { src: string; alt?: string; blockId: string }) {
   const { ix } = useReader();
+  const userSub = useGoogleAuth((s) => s.user?.sub ?? "");
   const [state, setState] = useState<"loading" | "ok" | "gone">("loading");
   const [asset, setAsset] = useState<string | null>(null);
   const marker = src.startsWith("gloss-asset:") ? src.slice("gloss-asset:".length).split(":") : null;
@@ -157,15 +158,16 @@ function Picture({ src, alt, blockId }: { src: string; alt?: string; blockId: st
         if (cancelled || !blob) return;
         objectUrl = URL.createObjectURL(blob);
         setAsset(objectUrl);
+        setState("loading");
       })
       .catch(() => {});
     return () => {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-    // The marker carries both ids; src changes only when the document changes.
+    // Retry loading synced book pictures once sign-in session hydrates on another device.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src]);
+  }, [src, userSub]);
   if (state === "gone") return null;
   if (marker && !asset) return null;
   return (

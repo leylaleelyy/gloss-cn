@@ -222,8 +222,9 @@ export function Lens({
     let y = below ? lastR.bottom + 12 : first.top - h - 12;
     if (below && y + h > window.innerHeight - 8) {
       below = false;
-      y = Math.max(64, first.top - h - 12);
+      y = first.top - h - 12;
     }
+    y = Math.max(64, Math.min(window.innerHeight - h - 12, y));
     const ideal = keepX && lastX.current !== null ? lastX.current : (rects.length > 1 ? centerX : anchorX) - w / 2;
     const x = Math.max(12, Math.min(vw - w - 12, ideal));
     lastX.current = ideal;

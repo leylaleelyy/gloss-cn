@@ -68,7 +68,7 @@ export function Notebook() {
   return (
     <aside
       aria-label={t("notebook.title")}
-      className="fixed bottom-2.5 left-2.5 right-2.5 top-[calc(var(--topbar-h)+6px)] z-[45] flex flex-col overflow-hidden rounded-[18px] border border-rule bg-raised shadow-pop sm:left-auto sm:w-[420px]"
+      className="fixed bottom-[max(10px,env(safe-area-inset-bottom))] left-2.5 right-2.5 top-[calc(var(--topbar-h)+6px)] z-[45] flex flex-col overflow-hidden rounded-[18px] border border-rule bg-raised shadow-pop sm:left-auto sm:w-[420px]"
       style={{ animation: "sheet-in 0.38s var(--ease-out)" }}
     >
       <header className={`shrink-0 border-b px-5 pb-3.5 pt-4 transition-colors duration-200 ${scrolled ? "border-rule" : "border-transparent"}`}>
@@ -254,7 +254,7 @@ function GlossEntry({ g }: { g: Gloss }) {
           stopGloss(g.id);
           removeGloss(g.articleId, g.id);
         }}
-        className="absolute right-2.5 top-2.5 grid size-7 place-items-center rounded-full text-ink-4 opacity-0 transition-opacity hover:bg-sunk hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
+        className="absolute right-2.5 top-2.5 grid size-7 place-items-center rounded-full text-ink-4 opacity-0 transition-opacity hover:bg-sunk hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
       >
         <Trash2 size={13} />
       </button>
@@ -332,7 +332,7 @@ function HighlightEntry({ h }: { h: Highlight }) {
         aria-label={t("notebook.highlight")}
         data-tip={t("notebook.remove")}
         onClick={() => removeHighlight(ix.article.id, h.id)}
-        className="absolute right-2.5 top-2.5 grid size-7 place-items-center rounded-full text-ink-4 opacity-0 transition-opacity hover:bg-sunk hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
+        className="absolute right-2.5 top-2.5 grid size-7 place-items-center rounded-full text-ink-4 opacity-0 transition-opacity hover:bg-sunk hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
       >
         <X size={14} />
       </button>

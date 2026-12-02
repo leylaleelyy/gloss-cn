@@ -223,7 +223,13 @@ export const GlossCard = forwardRef<HTMLElement, Props>(function GlossCard({ glo
             {definitionLines.map((line, i) => <p key={i} className={`line-clamp-3 text-[13.5px] leading-[1.5] ${i ? 'mt-1 text-ink-3' : 'text-ink'}`}>{line}</p>)}
           </div> : <Gist t={first} />
         ) : (follow > 0 || !mini || gloss.action === "ask" || gloss.action === "explain" || gloss.action === "simplify" || gloss.action === "illustrate") && <Gist t={first} prominent={gloss.action === "explain" || gloss.action === "simplify"} />}
-        {hasImages && <GlossImageThumbs articleId={gloss.articleId} images={allImages} />}
+        {hasImages ? (
+          <GlossImageThumbs articleId={gloss.articleId} images={allImages} />
+        ) : gloss.turns.some((t) => t.generatingImage) ? (
+          <div className="gloss-figure gloss-figure-loading mt-2 px-2.5 py-2 text-[11.5px] text-ink-3">
+            {t("gloss.generatingImage")}
+          </div>
+        ) : null}
         {gloss.turns.slice(1).map((turn, index) => {
           if (turn.role !== "user") return null;
           const answer = gloss.turns[index + 2];

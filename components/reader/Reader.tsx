@@ -1057,9 +1057,11 @@ function GlossSheet() {
   const notebookOpen = useStore((s) => s.notebookOpen);
   const setUI = useStore((s) => s.setUI);
   const [dragY, setDragY] = useState(0);
+  const sheetRef = useRef<HTMLDivElement>(null);
   const dragStartRef = useRef<{ id: number; y: number; moved: boolean } | null>(null);
   const suppressClickRef = useRef(false);
   const g = glosses.find((x) => x.id === active);
+  const open = Boolean(g && !notebookOpen);
   const close = () => {
     setDragY(0);
     setUI({ activeGloss: null });
@@ -1071,6 +1073,37 @@ function GlossSheet() {
     suppressClickRef.current = false;
   }, [active]);
 
+  // Keep PencilBar / Composer tucked while the portrait sheet is open, and lift the sheet
+  // above the virtual keyboard when typing a follow-up on iPad/mobile Safari.
+  useEffect(() => {
+    if (!open) return;
+    const root = document.documentElement;
+    root.dataset.sheetOpen = "true";
+    const viewport = window.visualViewport;
+    const fit = () => {
+      const sheet = sheetRef.current;
+      if (!sheet || !viewport) return;
+      const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      if (inset > 60) {
+        sheet.style.bottom = `${inset}px`;
+        sheet.style.maxHeight = `${Math.max(220, Math.floor(viewport.height - 56))}px`;
+      } else {
+        sheet.style.removeProperty("bottom");
+        sheet.style.removeProperty("max-height");
+      }
+    };
+    fit();
+    viewport?.addEventListener("resize", fit);
+    viewport?.addEventListener("scroll", fit);
+    window.addEventListener("resize", fit);
+    return () => {
+      delete root.dataset.sheetOpen;
+      viewport?.removeEventListener("resize", fit);
+      viewport?.removeEventListener("scroll", fit);
+      window.removeEventListener("resize", fit);
+    };
+  }, [open]);
+
   if (!g || notebookOpen) return null;
   return (
     <>
@@ -1081,7 +1114,8 @@ function GlossSheet() {
         style={{ animation: "fade 0.2s var(--ease-out)" }}
       />
       <div
-        className="sheet scroll-thin fixed inset-x-0 bottom-0 z-[52] mx-auto max-h-[68dvh] max-w-[680px] overflow-y-auto rounded-t-[20px] border border-b-0 border-rule bg-raised pb-[max(12px,env(safe-area-inset-bottom))] shadow-pop"
+        ref={sheetRef}
+        className="sheet scroll-thin fixed inset-x-0 bottom-0 z-[52] mx-auto max-h-[76dvh] max-w-[680px] overflow-y-auto rounded-t-[20px] border border-b-0 border-rule bg-raised pb-[max(12px,env(safe-area-inset-bottom))] shadow-pop"
         style={{
           animation: dragY ? "none" : "sheet-up 0.34s var(--ease-out)",
           transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,

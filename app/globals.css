@@ -2217,7 +2217,7 @@ html[data-desktop="true"] .no-scrollbar::-webkit-scrollbar { display: none; }
   header[class*="backdrop-blur"] {
     -webkit-backdrop-filter: none; backdrop-filter: none; background-color: var(--bg);
   }
-  .reader-grid [class*="backdrop-blur"], .pencil-bar, .pencil-bar [class*="backdrop-blur"] {
+  .reader-grid [class*="backdrop-blur"], .pencil-bar, .pencil-bar [class*="backdrop-blur"], .sheet [class*="backdrop-blur"] {
     -webkit-backdrop-filter: none; backdrop-filter: none; background-color: var(--bg-raised);
   }
 }
@@ -2383,6 +2383,7 @@ html[data-desktop="true"] .no-scrollbar::-webkit-scrollbar { display: none; }
   flex-direction: column;
   align-items: center;
   gap: 10px;
+  width: 100%;
   max-width: min(94vw, 1120px);
   max-height: calc(100dvh - 32px);
 }
@@ -2397,8 +2398,9 @@ html[data-desktop="true"] .no-scrollbar::-webkit-scrollbar { display: none; }
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 100%;
   max-width: 94vw;
-  max-height: calc(100dvh - 96px);
+  max-height: calc(100dvh - 104px);
   overflow: hidden;
 }
 .gloss-lightbox-stage.is-zoomed {
@@ -2424,10 +2426,15 @@ html[data-desktop="true"] .no-scrollbar::-webkit-scrollbar { display: none; }
 }
 html[data-lens-docked] .pencil-bar,
 html[data-composer-focused="true"] .pencil-bar,
+html[data-sheet-open="true"] .pencil-bar,
 .nb-open .pencil-bar {
   opacity: 0;
   pointer-events: none;
   transform: translateY(-50%) translateX(12px);
+}
+html[data-sheet-open="true"] .composer {
+  opacity: 0;
+  pointer-events: none;
 }
 html[data-pencil="true"] .prose-read {
   touch-action: pan-y;

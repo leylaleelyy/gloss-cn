@@ -182,10 +182,11 @@ try {
     const sepia = await pick('Sepia');
     const night = await pick('Night');
     const paper = await pick('Paper');
-    toggle.click();
-    await new Promise(r => setTimeout(r, 80));
     return { sepia, night, paper };
   })()`);
+  await until(`!document.documentElement.classList.contains('theme-swap')`);
+  await evaluate(`document.querySelector('button[aria-label="Appearance and answers"]').click()`);
+  await until(`!document.querySelector('.appearance-settings')`);
   assert.equal(themeCheck.sepia.theme, "sepia");
   assert.equal(themeCheck.sepia.meta, "#f1e6cf", "Sepia updates theme-color meta");
   assert.equal(themeCheck.night.theme, "night");
@@ -197,7 +198,7 @@ try {
   // Focusing Composer hides PencilBar so keyboard docking never collides with it.
   await evaluate(`document.querySelector('.composer input').focus()`);
   await until(`document.documentElement.dataset.composerFocused === 'true'`);
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.pencil-bar')).opacity`), "0", "PencilBar hides while Composer is focused");
+  await until(`getComputedStyle(document.querySelector('.pencil-bar')).opacity === '0'`);
   await evaluate(`document.querySelector('.composer input').blur()`);
   await until(`!document.documentElement.dataset.composerFocused`);
 
