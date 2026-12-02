@@ -47,11 +47,29 @@ async function stream(ix: DocIndex, glossId: string, modelKey: ModelKey, illustr
     await learnSelection(ix, g); return;
   }
 
-  // History after the first answer: alternating user/assistant, ending with the new user turn.
-  const history = g.turns
-    .slice((g.turns[0]?.analysis || g.turns[0]?.definition) ? 0 : 1, -1)
-    .filter((t) => !t.error)
-    .map((t) => ({ role: t.role, content: t.content }));
+  // History after the first user turn (which prompts.ts builds via firstTurn(thread)):
+  // g.turns[0] is ALWAYS the first assistant reply, followed by alternating user/assistant turns.
+  // Keep strict assistant/user alternation so follow-ups after ask/explain/related never send
+  // consecutive user messages (which strict providers reject or break tool calling on).
+  const rawHistory = g.turns
+    .slice(0, -1)
+    .filter((t) => !t.error && (t.content.trim() || t.analysis || t.definition))
+    .map((t) => ({
+      role: t.role,
+      content:
+        t.content.trim() ||
+        (t.analysis ? analysisText(t.analysis) : t.definition ? definitionText(t.definition) : ""),
+    }))
+    .filter((m) => m.content);
+  const history: { role: "user" | "assistant"; content: string }[] = [];
+  for (const m of rawHistory) {
+    // firstTurn(thread) is role="user", so history must begin with role="assistant" and alternate cleanly.
+    const expected = history.length === 0 ? "assistant" : history[history.length - 1].role === "assistant" ? "user" : "assistant";
+    if (m.role === expected) history.push(m);
+    else if (history.length > 0 && m.role === history[history.length - 1].role) {
+      history[history.length - 1] = { role: m.role, content: `${history[history.length - 1].content}\n\n${m.content}` };
+    }
+  }
 
   const from = g.anchor ? ix.numbers.get(g.anchor.start.b) : undefined;
   const to = g.anchor ? ix.numbers.get(g.anchor.end.b) : undefined;
@@ -201,12 +219,12 @@ async function learnSelection(ix: DocIndex, g: Gloss) {
 }
 
 /** Reuse the other interpretation of this exact anchor, or create it independently. */
-export function openRelatedGloss(ix: DocIndex, gloss: Gloss, action: "explain" | "simplify" | "define") {
+export function openRelatedGloss(ix: DocIndex, gloss: Gloss, action: "explain" | "simplify" | "define" | "illustrate") {
   if (!gloss.anchor) return;
   const a = gloss.anchor;
   const existing = (useStore.getState().glosses[ix.article.id] ?? []).find(g => g.action === action && g.anchor?.start.b === a.start.b && g.anchor.start.o === a.start.o && g.anchor.end.b === a.end.b && g.anchor.end.o === a.end.o && g.anchor.quote === a.quote);
   if (existing) useStore.getState().setUI({ activeGloss: existing.id, activeHighlight: null, focusMode: false });
-  else startGloss(ix, { anchor: a, action });
+  else startGloss(ix, { anchor: a, action, ...(action === "illustrate" ? { illustrate: "force" as const } : {}) });
 }
 
 export function startGloss(
@@ -255,10 +273,12 @@ export function followUp(ix: DocIndex, glossId: string, question: string, modelK
 export function retry(ix: DocIndex, glossId: string, modelKey?: ModelKey) {
   const st = useStore.getState();
   const mk = modelOf(modelKey ?? st.settings.model);
+  const current = (st.glosses[ix.article.id] ?? []).find((x) => x.id === glossId);
+  const wasIllustrate = Boolean(current && (current.action === "illustrate" && current.turns.length <= 1));
   st.updateGloss(ix.article.id, glossId, (g) =>
     lastAssistant(g, () => ({ role: "assistant", content: "", streaming: true, modelKey: mk, model: MODELS[mk].label }))
   );
-  void stream(ix, glossId, mk);
+  void stream(ix, glossId, mk, wasIllustrate ? "force" : undefined);
 }
 
 /** Generate an explanatory illustration for the latest assistant turn of an existing gloss. */
@@ -282,6 +302,15 @@ export async function illustrateGloss(ix: DocIndex, glossId: string) {
   try {
     const blockId = g.anchor?.start.b ?? g.at;
     const context = blockId ? ix.texts.get(blockId)?.slice(0, 3000) : undefined;
+    const answerText =
+      turn.content.trim() ||
+      (turn.analysis ? analysisText(turn.analysis) : turn.definition ? definitionText(turn.definition) : "") ||
+      g.turns
+        .filter((t) => t.role === "assistant" && !t.error)
+        .map((t) => t.content.trim())
+        .filter(Boolean)
+        .join("\n")
+        .slice(0, 3000);
     const res = await fetch("/api/illustrate", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...providerHeaders() },
@@ -292,7 +321,7 @@ export async function illustrateGloss(ix: DocIndex, glossId: string) {
         title: ix.article.title,
         quote: g.anchor?.quote,
         question: lastUser ?? g.question,
-        answer: turn.content,
+        answer: answerText,
         context,
         responseLanguage: st.settings.responseLanguage,
       }),

@@ -79,6 +79,8 @@ const geminiRequests = [];
 let rejectFormatOnce = false;
 let rejectGeminiImageConfigOnce = false;
 let geminiUseSnakeCase = false;
+let rejectToolsOnce = false;
+let failJsonDraftOnce = false;
 
 const chatMock = createServer(async (req, res) => {
   let raw = "";
@@ -92,6 +94,11 @@ const chatMock = createServer(async (req, res) => {
 
   // Draft illustration prompt JSON completion.
   if (!body.stream && body.response_format?.type === "json_object") {
+    if (failJsonDraftOnce) {
+      failJsonDraftOnce = false;
+      res.statusCode = 400;
+      return res.end(JSON.stringify({ error: { message: "response_format json_object unsupported" } }));
+    }
     return res.end(
       JSON.stringify({
         choices: [
@@ -108,8 +115,17 @@ const chatMock = createServer(async (req, res) => {
       })
     );
   }
+  if (!body.stream) {
+    // Retry without response_format returns non-JSON text to test fallbackDraft resilience.
+    return res.end(JSON.stringify({ choices: [{ message: { content: "Not valid JSON at all" } }] }));
+  }
 
   // Streaming /chat/completions.
+  if (rejectToolsOnce && body.tools?.length) {
+    rejectToolsOnce = false;
+    res.statusCode = 400;
+    return res.end(JSON.stringify({ error: { message: "tools is not supported by this model" } }));
+  }
   res.setHeader("Content-Type", "text/event-stream");
   const lastUser = [...(body.messages ?? [])].reverse().find((m) => m.role === "user")?.content ?? "";
   const hasToolResult = (body.messages ?? []).some((m) => m.role === "tool");
@@ -386,7 +402,41 @@ try {
   assert.equal(resCover.status, 200);
   assert.equal(geminiRequests.at(-1).path, "/v1beta/models/gemini-3.1-flash-image-preview:generateContent");
 
-  console.log("PASS: Q&A image generation (OpenAI + Gemini native generateContent/predict, tool call, force fallback, /api/illustrate, /api/covers, key isolation, retries).");
+  // Test 10: Follow-up after explain/ask requesting an illustration + chat model rejecting tools -> retries cleanly without tools & still paints image!
+  rejectToolsOnce = true;
+  const resFollowUp = await post(
+    "/api/ask",
+    {
+      doc,
+      thread: { action: "explain", quote: "Chalk is made of ancient microscopic marine shells." },
+      history: [
+        { role: "assistant", content: "白垩由远古海洋微生物的钙质外壳沉积形成。" },
+        { role: "user", content: "帮我画张流程图进一步解释一下" },
+      ],
+      search: false,
+    },
+    geminiCfg
+  );
+  assert.equal(resFollowUp.status, 200);
+  const evFollowUp = parseSSE(await resFollowUp.text());
+  assert.ok(evFollowUp.some((e) => e.type === "content" && e.text.includes("白垩")), "Follow-up retried without tools and streamed text");
+  assert.ok(evFollowUp.some((e) => e.type === "image" && e.data === PNG_B64), "Follow-up requesting a diagram auto-generates image even when model rejects tools");
+
+  // Test 11: /api/illustrate still succeeds even if chat model rejects response_format and returns non-JSON!
+  failJsonDraftOnce = true;
+  const resFallbackDraft = await post(
+    "/api/illustrate",
+    {
+      title: doc.title,
+      quote: doc.paras[0].text,
+      answer: "白垩层是数百万年沉积的结果。",
+    },
+    geminiCfg
+  );
+  assert.equal(resFallbackDraft.status, 200);
+  assert.equal((await resFallbackDraft.json()).data, PNG_B64);
+
+  console.log("PASS: Q&A image generation (OpenAI + Gemini native generateContent/predict, follow-up, tool-less fallback, draft resilience, /api/illustrate, /api/covers, key isolation, retries).");
 } finally {
   app.kill("SIGTERM");
   if (app.exitCode !== null) {

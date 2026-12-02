@@ -354,13 +354,26 @@ For the caption field: ${languageInstruction(req.language)}`,
     ],
   });
 
-  if (!res.ok) return { ok: false, error: res.error };
+  const fallbackDraft = (): { ok: true; prompt: string; caption: string } | { ok: false; error: string } => {
+    const fallback = [question, req.answer, quote, title].filter(Boolean).join(" — ").slice(0, 500).trim();
+    if (!fallback) return { ok: false, error: "无法生成配图描述。" };
+    return {
+      ok: true,
+      prompt: `Educational editorial diagram clearly illustrating: ${fallback}`,
+      caption: (question || quote || title || "讲解配图").slice(0, 60),
+    };
+  };
+
+  if (!res.ok) {
+    if (req.signal?.aborted) return { ok: false, error: res.error };
+    // Never fail illustration just because the chat model failed structured JSON drafting.
+    return fallbackDraft();
+  }
   const prompt = typeof res.data.prompt === "string" ? res.data.prompt.trim() : "";
   const caption = typeof res.data.caption === "string" ? res.data.caption.trim() : "";
   if (!prompt) {
-    const fallback = (req.answer || quote || question || title).slice(0, 400).trim();
-    if (!fallback) return { ok: false, error: "无法生成配图描述。" };
-    return { ok: true, prompt: `Educational editorial diagram illustrating: ${fallback}`, caption: caption || question || "讲解配图" };
+    const fb = fallbackDraft();
+    return fb.ok ? { ...fb, caption: caption || fb.caption } : fb;
   }
   return { ok: true, prompt, caption: caption || question.slice(0, 60) || "讲解配图" };
 }

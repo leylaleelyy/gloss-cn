@@ -394,7 +394,7 @@ export function Lens({
         if (tag !== "INPUT" && tag !== "TEXTAREA") e.preventDefault();
       }}
     >
-      <div className="relative rounded-[14px] bg-lens p-1 text-lens-fg shadow-pop ring-1 ring-black/5">
+      <div className="relative rounded-[14px] border border-[var(--lens-border)] bg-lens p-1 text-lens-fg shadow-pop">
         {lens.mode === "actions" && existing?.note && (
           <button
             type="button"
@@ -626,13 +626,17 @@ export function Lens({
         {pos && !pos.docked && (
           <span
             aria-hidden
-            className="absolute size-2.5 rotate-45 bg-lens"
-            style={{ left: pos.arrow - 5, ...(pos.below ? { top: -4 } : { bottom: -4 }) }}
+            className={`absolute size-2.5 rotate-45 bg-lens ${
+              pos.below
+                ? "border-l border-t border-[var(--lens-border)]"
+                : "border-b border-r border-[var(--lens-border)]"
+            }`}
+            style={{ left: pos.arrow - 5, ...(pos.below ? { top: -5.5 } : { bottom: -5.5 }) }}
           />
         )}
 
         {!wideToolbar && menu && lens.mode === "actions" && (
-          <div role="menu" aria-label={t("lens.moreAria")} className={`lens-menu absolute right-0 ${outside} w-[264px] rounded-[14px] bg-lens p-1 text-lens-fg shadow-pop ring-1 ring-black/5`}>
+          <div role="menu" aria-label={t("lens.moreAria")} className={`lens-menu absolute right-0 ${outside} w-[264px] rounded-[14px] border border-[var(--lens-border)] bg-lens p-1 text-lens-fg shadow-pop`}>
             {more.map((a, i) => {
               const Icon = ICONS[a]!;
               return (

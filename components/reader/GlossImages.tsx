@@ -298,6 +298,67 @@ function FigureItem({
   );
 }
 
+function ThumbTile({ articleId, image, single }: { articleId: string; image: GlossImage; single: boolean }) {
+  const userSub = useGoogleAuth((s) => s.user?.sub ?? "");
+  const syncAt = useSyncStatus((s) => s.at);
+  const [url, setUrl] = useState<string | null>(() => cachedGlossImageUrl(image.id));
+
+  useEffect(() => {
+    let cancelled = false;
+    const hit = cachedGlossImageUrl(image.id);
+    if (hit) {
+      setUrl(hit);
+      return;
+    }
+    void loadGlossImage(articleId, image.id, image.assetId).then((resolved) => {
+      if (!cancelled && resolved) setUrl(resolved);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [articleId, image.id, image.assetId, userSub, syncAt]);
+
+  return (
+    <div
+      className={`overflow-hidden rounded-[8px] border border-rule bg-sunk/50 ${
+        single ? "h-[84px] w-full" : "h-[64px] min-w-0 flex-1"
+      }`}
+    >
+      {url ? (
+        <img
+          src={url}
+          alt={image.caption || image.prompt}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <div className="gloss-figure-loading h-full w-full" aria-hidden />
+      )}
+    </div>
+  );
+}
+
+/** Compact thumbnail strip rendered inside collapsed margin cards that contain illustrations. */
+export function GlossImageThumbs({ articleId, images }: { articleId: string; images: GlossImage[] }) {
+  if (!images.length) return null;
+  const shown = images.slice(0, 3);
+  const extra = images.length - shown.length;
+  return (
+    <div className="gloss-thumbs mt-2 flex items-center gap-1.5" aria-hidden>
+      {shown.map((img) => (
+        <ThumbTile key={img.id} articleId={articleId} image={img} single={shown.length === 1} />
+      ))}
+      {extra > 0 && (
+        <span className="grid h-[64px] w-9 shrink-0 place-items-center rounded-[8px] border border-rule bg-sunk text-[11px] font-medium tabular-nums text-ink-3">
+          +{extra}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function GlossImages({
   articleId,
   images,

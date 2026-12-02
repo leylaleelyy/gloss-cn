@@ -59,22 +59,42 @@ export async function* streamChat(req: {
 
   yield { type: "meta", model: model.label };
 
-  let res: Response;
-  try {
-    res = await fetch(`${effective.baseUrl}/chat/completions`, {
+  const buildBody = (opts: { includeTools: boolean; includeToolChoice: boolean; includeStreamOptions: boolean }) =>
+    JSON.stringify({
+      model: model.id,
+      stream: true,
+      ...(opts.includeStreamOptions ? { stream_options: { include_usage: true } } : {}),
+      temperature: req.temperature ?? 0.4,
+      max_tokens: req.maxTokens ?? 900,
+      messages: req.messages,
+      ...(opts.includeTools && req.tools
+        ? { tools: req.tools, ...(opts.includeToolChoice ? { tool_choice: req.toolChoice ?? "auto" } : {}) }
+        : {}),
+    });
+
+  const postStream = (opts: { includeTools: boolean; includeToolChoice: boolean; includeStreamOptions: boolean }) =>
+    fetch(`${effective.baseUrl}/chat/completions`, {
       method: "POST",
       signal: req.signal,
       headers: aiHeaders(effective),
-      body: JSON.stringify({
-        model: model.id,
-        stream: true,
-        stream_options: { include_usage: true },
-        temperature: req.temperature ?? 0.4,
-        max_tokens: req.maxTokens ?? 900,
-        messages: req.messages,
-        ...(req.tools ? { tools: req.tools, tool_choice: req.toolChoice ?? "auto" } : {}),
-      }),
+      body: buildBody(opts),
     });
+
+  let res: Response;
+  try {
+    const hasTools = Boolean(req.tools?.length);
+    const hasToolHistory = req.messages.some((m) => m.role === "tool" || (m.role === "assistant" && Boolean(m.tool_calls?.length)));
+    res = await postStream({ includeTools: hasTools, includeToolChoice: hasTools, includeStreamOptions: true });
+    if (res.status === 400) {
+      const errText = (await res.clone().text().catch(() => "")).toLowerCase();
+      if (hasTools && req.toolChoice === "none" && (errText.includes("tool_choice") || errText.includes("tool"))) {
+        res = await postStream({ includeTools: hasTools, includeToolChoice: false, includeStreamOptions: true });
+      } else if (hasTools && !hasToolHistory && (errText.includes("tool") || errText.includes("function") || errText.includes("unsupported"))) {
+        res = await postStream({ includeTools: false, includeToolChoice: false, includeStreamOptions: true });
+      } else if (errText.includes("stream_options")) {
+        res = await postStream({ includeTools: hasTools, includeToolChoice: hasTools, includeStreamOptions: false });
+      }
+    }
   } catch (e) {
     if (req.signal?.aborted) return;
     yield { type: "error", text: `Could not reach the AI provider: ${String(e)}` };
@@ -95,7 +115,8 @@ export async function* streamChat(req: {
   const calls: { id: string; name: string; args: string }[] = [];
 
   const finish = (): StreamEvent => {
-    if (calls[0]?.name) return { type: "tool", id: calls[0].id || "call_0", name: calls[0].name, args: calls[0].args };
+    const firstCall = calls.find((c) => c?.name);
+    if (firstCall?.name) return { type: "tool", id: firstCall.id || "call_0", name: firstCall.name, args: firstCall.args };
     return !sawContent && sawReasoning ? { type: "error", text: `${model.label} answered only in its reasoning. Try again.` } : { type: "done" };
   };
 
@@ -165,9 +186,8 @@ export async function completeJSON<T>(req: {
   const model = { id: effective.model, label: effective.model };
   if (!effective.baseUrl || !effective.model) return { ok: false, error: "Configure an AI base URL and model in AI settings." };
 
-  let res: Response;
-  try {
-    res = await fetch(`${effective.baseUrl}/chat/completions`, {
+  const postJson = (includeFormat: boolean) =>
+    fetch(`${effective.baseUrl}/chat/completions`, {
       method: "POST",
       signal: req.signal,
       headers: aiHeaders(effective),
@@ -176,10 +196,20 @@ export async function completeJSON<T>(req: {
         temperature: 0.3,
         max_tokens: req.maxTokens ?? 1400,
         ...(req.thinking !== undefined && new URL(effective.baseUrl).hostname === "api.deepseek.com" ? { thinking: { type: req.thinking ? "enabled" : "disabled" } } : {}),
-        response_format: { type: "json_object" },
+        ...(includeFormat ? { response_format: { type: "json_object" } } : {}),
         messages: req.messages,
       }),
     });
+
+  let res: Response;
+  try {
+    res = await postJson(true);
+    if (res.status === 400) {
+      const errText = (await res.clone().text().catch(() => "")).toLowerCase();
+      if (errText.includes("response_format") || errText.includes("json_object")) {
+        res = await postJson(false);
+      }
+    }
   } catch (e) {
     return { ok: false, error: `Could not reach the AI provider: ${String(e)}` };
   }

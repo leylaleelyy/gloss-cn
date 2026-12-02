@@ -10,7 +10,7 @@ import { MODELS } from "@/lib/models";
 import { useStore, type Gloss, type Turn } from "@/lib/store";
 import { undash } from "@/lib/article";
 import { Answer, keyLine, Sources, unmark } from "./Answer";
-import { GlossImages } from "./GlossImages";
+import { GlossImages, GlossImageThumbs } from "./GlossImages";
 import { IllustrateSwitch } from "./IllustrateSwitch";
 import { AnalysisContent, WordCard } from "./LearningContent";
 import { useLearning } from "@/lib/learning-store";
@@ -136,7 +136,8 @@ export const GlossCard = forwardRef<HTMLElement, Props>(function GlossCard({ glo
   const definitionLines = meaning ? [...new Set((definitionDisplay === "english" ? [meaning.english] : definitionDisplay === "native" ? [meaning.native || meaning.english] : [meaning.native, meaning.english]).filter(Boolean))] : [];
   const last = gloss.turns[gloss.turns.length - 1];
   const busy = gloss.turns.some((t) => t.streaming || t.generatingImage);
-  const hasImages = gloss.turns.some((t) => (t.images?.length ?? 0) > 0);
+  const allImages = useMemo(() => gloss.turns.flatMap((t) => t.images ?? []), [gloss.turns]);
+  const hasImages = allImages.length > 0;
   const collapsed = variant === "margin" && !active;
   const blockId = gloss.anchor?.start.b ?? gloss.at;
   const n = blockId ? ix.numbers.get(blockId) : undefined;
@@ -221,7 +222,8 @@ export const GlossCard = forwardRef<HTMLElement, Props>(function GlossCard({ glo
           definitionLines.length ? <div className="dictionary-preview mt-1">
             {definitionLines.map((line, i) => <p key={i} className={`line-clamp-3 text-[13.5px] leading-[1.5] ${i ? 'mt-1 text-ink-3' : 'text-ink'}`}>{line}</p>)}
           </div> : <Gist t={first} />
-        ) : (follow > 0 || !mini || gloss.action === "ask" || gloss.action === "explain" || gloss.action === "simplify") && <Gist t={first} prominent={gloss.action === "explain" || gloss.action === "simplify"} />}
+        ) : (follow > 0 || !mini || gloss.action === "ask" || gloss.action === "explain" || gloss.action === "simplify" || gloss.action === "illustrate") && <Gist t={first} prominent={gloss.action === "explain" || gloss.action === "simplify"} />}
+        {hasImages && <GlossImageThumbs articleId={gloss.articleId} images={allImages} />}
         {gloss.turns.slice(1).map((turn, index) => {
           if (turn.role !== "user") return null;
           const answer = gloss.turns[index + 2];
@@ -291,9 +293,12 @@ export const GlossCard = forwardRef<HTMLElement, Props>(function GlossCard({ glo
 
       <div className="gloss-body">
         {first.definition && gloss.anchor ? (
-          <div className="study-inline dictionary-content">
-            <WordCard word={first.definition} source={learningSource(ix, gloss.anchor)} surface={gloss.anchor.quote.length <= 120 ? gloss.anchor.quote : first.definition.word} />
-          </div>
+          <>
+            <GlossImages articleId={gloss.articleId} images={first.images} generating={first.generatingImage} error={first.imageError} needImageModel={first.needImageModel} />
+            <div className="study-inline dictionary-content">
+              <WordCard word={first.definition} source={learningSource(ix, gloss.anchor)} surface={gloss.anchor.quote.length <= 120 ? gloss.anchor.quote : first.definition.word} />
+            </div>
+          </>
         ) : first.analysis && gloss.anchor ? (
           <>
             <GlossImages articleId={gloss.articleId} images={first.images} generating={first.generatingImage} error={first.imageError} needImageModel={first.needImageModel} />
@@ -319,9 +324,9 @@ export const GlossCard = forwardRef<HTMLElement, Props>(function GlossCard({ glo
 
       {active && variant !== "list" && (
         <>
-          {gloss.anchor && ["explain", "simplify", "define"].includes(gloss.action) && <div className="related-reading-actions">
-            {(["explain", "define", "simplify"] as const).filter(action => action !== gloss.action).map(action => <button key={action} type="button" className="related-reading-action" onClick={() => openRelatedGloss(ix, gloss, action)}>
-              {actionLabel(lang, action)} this selection ↗
+          {gloss.anchor && ["explain", "simplify", "define", "illustrate"].includes(gloss.action) && <div className="related-reading-actions">
+            {(["explain", "define", "simplify", "illustrate"] as const).filter(action => action !== gloss.action).map(action => <button key={action} type="button" className="related-reading-action" onClick={() => openRelatedGloss(ix, gloss, action)}>
+              {actionLabel(lang, action)} ↗
             </button>)}
           </div>}
           <footer className="mt-3 flex items-center gap-0.5 text-ink-3">
@@ -334,7 +339,7 @@ export const GlossCard = forwardRef<HTMLElement, Props>(function GlossCard({ glo
               </IconBtn>
             ) : (
               <>
-                {!gloss.imageBlock && gloss.action !== "define" && (
+                {!gloss.imageBlock && (
                   <IconBtn
                     label={hasImages ? t("gloss.illustrateMore") : t("gloss.illustrate")}
                     onClick={() => void illustrateGloss(ix, gloss.id)}

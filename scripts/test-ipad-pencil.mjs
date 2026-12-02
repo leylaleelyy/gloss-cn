@@ -142,19 +142,57 @@ try {
   assert.equal(await evaluate(`document.documentElement.dataset.pencil`), "true");
   assert.ok((await evaluate(`document.querySelector('.composer input').getBoundingClientRect().height`)) >= 44, "Scribble input height >= 44px");
 
-  // Verify PencilBar never overlaps Composer on landscape OR portrait iPad (even with Highlight inks expanded).
+  // Verify PencilBar is docked cleanly on the right edge and never overlaps Composer on landscape OR portrait iPad.
   for (const [w, h] of [[1180, 820], [744, 1133]]) {
     await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 2, mobile: true });
     await sleep(150);
-    const gap = await evaluate(`(() => {
+    const layout = await evaluate(`(() => {
       const pb = document.querySelector('.pencil-bar').getBoundingClientRect();
       const cf = document.querySelector('.composer form').getBoundingClientRect();
-      return { pbBottom: pb.bottom, cfTop: cf.top, diff: cf.top - pb.bottom };
+      const overlapX = Math.min(pb.right, cf.right) - Math.max(pb.left, cf.left);
+      const overlapY = Math.min(pb.bottom, cf.bottom) - Math.max(pb.top, cf.top);
+      return {
+        pbRightGap: ${w} - pb.right,
+        pbBottom: pb.bottom,
+        cfTop: cf.top,
+        overlaps: overlapX > 0 && overlapY > 0,
+      };
     })()`);
-    assert.ok(gap.diff >= 6, `PencilBar must sit cleanly above Composer on ${w}x${h}: ${JSON.stringify(gap)}`);
+    assert.equal(layout.overlaps, false, `PencilBar must never overlap Composer on ${w}x${h}: ${JSON.stringify(layout)}`);
+    assert.ok(layout.pbRightGap <= 28, `PencilBar should dock neatly near right edge on ${w}x${h}: ${JSON.stringify(layout)}`);
+    assert.ok(layout.cfTop - layout.pbBottom >= 40, `PencilBar stays well clear of Composer on ${w}x${h}: ${JSON.stringify(layout)}`);
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1180, height: 820, deviceScaleFactor: 2, mobile: true });
   await sleep(150);
+
+  // Verify switching themes updates Safari meta[name="theme-color"], PencilBar, and Lens colors immediately.
+  const themeCheck = await evaluate(`(async () => {
+    const toggle = document.querySelector('button[aria-label="Appearance and answers"]');
+    toggle.click();
+    await new Promise(r => setTimeout(r, 120));
+    const pick = async (label) => {
+      const btn = Array.from(document.querySelectorAll('.appearance-settings button')).find(b => b.textContent.trim().endsWith(label));
+      btn.click();
+      await new Promise(r => setTimeout(r, 150));
+      const meta = document.querySelector('meta[name="theme-color"]')?.content;
+      const lensBg = getComputedStyle(document.documentElement).getPropertyValue('--lens-bg').trim();
+      const pencilBg = getComputedStyle(document.querySelector('.pencil-bar')).backgroundColor;
+      return { theme: document.documentElement.dataset.theme, meta, lensBg, pencilBg };
+    };
+    const sepia = await pick('Sepia');
+    const night = await pick('Night');
+    const paper = await pick('Paper');
+    toggle.click();
+    await new Promise(r => setTimeout(r, 80));
+    return { sepia, night, paper };
+  })()`);
+  assert.equal(themeCheck.sepia.theme, "sepia");
+  assert.equal(themeCheck.sepia.meta, "#f1e6cf", "Sepia updates theme-color meta");
+  assert.equal(themeCheck.night.theme, "night");
+  assert.equal(themeCheck.night.meta, "#151412", "Night updates theme-color meta");
+  assert.notEqual(themeCheck.sepia.lensBg, themeCheck.night.lensBg, "Lens toolbar adapts to theme");
+  assert.notEqual(themeCheck.sepia.lensBg, themeCheck.paper.lensBg, "Sepia & Paper lens toolbars have distinct theme tones");
+  assert.notEqual(themeCheck.sepia.pencilBg, themeCheck.night.pencilBg, "PencilBar adapts immediately to theme");
 
   // Focusing Composer hides PencilBar so keyboard docking never collides with it.
   await evaluate(`document.querySelector('.composer input').focus()`);

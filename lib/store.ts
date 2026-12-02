@@ -556,20 +556,31 @@ export const useStore = create<State>((set, get) => ({
           const list = next[r.articleId] ?? [];
           const local = list.find((x) => x.id === r.id);
           if (local && keep?.(local)) continue;
+          // Also strip any stale copy of the same entity id sitting under another articleId (e.g. after dedupe).
+          let movedFromOther = false;
+          for (const [aid, items] of Object.entries(next)) {
+            if (aid === r.articleId) continue;
+            if (items.some((x) => x.id === r.id)) {
+              if (next === cur) next = { ...cur };
+              next[aid] = items.filter((x) => x.id !== r.id);
+              movedFromOther = true;
+            }
+          }
           if ((r.deleted || !r.data) && !local) continue;
-          if (!r.deleted && r.data && local && JSON.stringify(local) === JSON.stringify(r.data)) continue;
+          if (!r.deleted && r.data && local && !movedFromOther && JSON.stringify(local) === JSON.stringify(r.data)) continue;
           if (next === cur) next = { ...cur };
-          const filtered = list.filter((x) => x.id !== r.id);
+          const filtered = (next[r.articleId] ?? []).filter((x) => x.id !== r.id);
           next[r.articleId] = !r.deleted && r.data ? [...filtered, r.data].sort((a, b) => a.createdAt - b.createdAt) : filtered;
         }
         return next;
       };
 
-      const byArticle = <T,>(cur: Record<string, T>, rows: RemoteRow<T>[] = []) => {
+      const byArticle = <T,>(cur: Record<string, T>, rows: RemoteRow<T>[] = [], keep?: (local: T, remote: T | null) => boolean) => {
         if (!rows.length) return cur;
         let next = cur;
         for (const r of rows) {
           const local = next[r.id];
+          if (local !== undefined && keep?.(local, r.deleted ? null : r.data)) continue;
           if ((r.deleted || !r.data) && local === undefined) continue;
           if (!r.deleted && r.data && local !== undefined && JSON.stringify(local) === JSON.stringify(r.data)) continue;
           if (next === cur) next = { ...cur };
@@ -582,7 +593,8 @@ export const useStore = create<State>((set, get) => ({
       const highlights = merge(st.highlights, c.highlights);
       const glosses = merge(st.glosses, c.glosses, (g) => g.turns.some((t) => t.streaming || t.generatingImage));
       const briefs = byArticle(st.briefs, c.briefs);
-      const progress = byArticle(st.progress, c.progress);
+      // Never rewind a newer local reading position with an older remote progress row.
+      const progress = byArticle(st.progress, c.progress, (local, remote) => Boolean(remote && local.at > remote.at));
       if (!libraryChanged && highlights === st.highlights && glosses === st.glosses && briefs === st.briefs && progress === st.progress) return st;
       return {
         ...(libraryChanged ? { library } : {}),

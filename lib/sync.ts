@@ -154,6 +154,15 @@ export function watchShelf(): () => void {
   };
 }
 
+/** Keep reading progress, highlights and glosses synced while reading a book. */
+export function watchReading(): () => void {
+  watchers++;
+  poke?.();
+  return () => {
+    watchers--;
+  };
+}
+
 const emptyBaseline = (): Baseline => ({ version: BASELINE_VERSION, since: null, seen: Object.fromEntries(COLLECTIONS.map((c) => [c, {}])) as Baseline["seen"] });
 
 export function startSync(userId: string) {
@@ -304,7 +313,9 @@ export function startSync(userId: string) {
       if (!batch.length) return;
       const changes: Partial<Record<Collection, OutRow[]>> = {};
       for (const r of batch) (changes[r.c] ??= []).push(r.row);
-      const res = await fetchWithTimeout("/api/sync", { method: "POST", headers: { "Content-Type": "application/json", ...googleAuthHeaders() }, body: JSON.stringify({ changes, confirm: deletionsApproved }) }, PUSH_TIMEOUT);
+      const payload = JSON.stringify({ changes, confirm: deletionsApproved });
+      const keepalive = document.visibilityState === "hidden" && payload.length < 60_000;
+      const res = await fetchWithTimeout("/api/sync", { method: "POST", headers: { "Content-Type": "application/json", ...googleAuthHeaders() }, body: payload, ...(keepalive ? { keepalive: true } : {}) }, PUSH_TIMEOUT);
       if (res.status === 401) expireGoogleCredential();
       if (!res.ok) throw new Error(`push ${res.status}`);
       for (const r of batch) {
@@ -347,9 +358,51 @@ export function startSync(userId: string) {
     if (!res.ok) throw new Error(`pull ${res.status}`);
     const { now, changes } = (await res.json()) as { now: string; changes: RemoteChanges };
 
+    const { entities: localBefore } = snapshot();
+    const skipped = new Set<string>();
+    const filterRows = <T,>(c: Collection, rows: { id: string; articleId: string; data: T | null; deleted: boolean; hasDoc?: boolean }[] = []) => {
+      if (!rows.length) return rows;
+      return rows.filter((r) => {
+        const seenEntry = base.seen[c][r.id];
+        const local = localBefore[c].get(r.id);
+        if (!r.deleted && seenEntry && !local) {
+          // Locally deleted since the last sync and tombstone not pushed yet: never resurrect from overlap pull.
+          skipped.add(`${c}:${r.id}`);
+          return false;
+        }
+        if (!r.deleted && local && r.data !== null) {
+          if (c === "progress") {
+            const localAt = (local.data as { at?: number })?.at ?? 0;
+            const remoteAt = (r.data as { at?: number })?.at ?? 0;
+            if (localAt > remoteAt) {
+              skipped.add(`${c}:${r.id}`);
+              return false;
+            }
+          }
+          if (seenEntry && local.key !== seenEntry[0] && stableCached(r.data) === seenEntry[0]) {
+            // Server echoed the pre-edit baseline row (within OVERLAP_MS) while local has an unpushed edit.
+            skipped.add(`${c}:${r.id}`);
+            return false;
+          }
+        }
+        return true;
+      });
+    };
+
+    const filtered: RemoteChanges = {
+      articles: filterRows("articles", changes.articles),
+      highlights: filterRows("highlights", changes.highlights),
+      glosses: filterRows("glosses", changes.glosses),
+      briefs: filterRows("briefs", changes.briefs),
+      progress: filterRows("progress", changes.progress),
+      vocabulary: filterRows("vocabulary", changes.vocabulary),
+      learning: filterRows("learning", changes.learning),
+      settings: filterRows("settings", changes.settings),
+    };
+
     // A text replaced on another device: drop this device's cached copy so the
     // new one is fetched when it is opened (or right away, if it is open).
-    for (const r of changes.articles ?? []) {
+    for (const r of filtered.articles ?? []) {
       if (r.deleted) continue;
       const remoteDocAt = (r.data as { docAt?: number } | null)?.docAt;
       const seenDocAt = base.seen.articles[r.id]?.[3];
@@ -360,16 +413,18 @@ export function startSync(userId: string) {
       }
     }
     // Removed on another device: its painted cover goes from this one too.
-    for (const r of changes.articles ?? []) if (r.deleted) void forgetCover(r.id);
-    const changedRows = COLLECTIONS.reduce((n, c) => n + (changes[c]?.length ?? 0), 0);
-    useStore.getState().applyRemote(changes);
-    await applyRemoteLearning(changes.vocabulary ?? [], changes.learning ?? []);
-    applyRemoteSettings(changes.settings ?? []);
+    for (const r of filtered.articles ?? []) if (r.deleted) void forgetCover(r.id);
+    const changedRows = COLLECTIONS.reduce((n, c) => n + (filtered[c]?.length ?? 0), 0);
+    useStore.getState().applyRemote(filtered);
+    await applyRemoteLearning(filtered.vocabulary ?? [], filtered.learning ?? []);
+    applyRemoteSettings(filtered.settings ?? []);
 
     // Record what was pulled as what the server has, read back through the same snapshot as a push.
-    const { entities } = snapshot();
+    // Never stamp skipped rows or busy entities into base.seen, or push() would miss unpushed local changes.
+    const { entities, busy } = snapshot();
     for (const c of COLLECTIONS) {
-      for (const r of changes[c] ?? []) {
+      for (const r of filtered[c] ?? []) {
+        if (skipped.has(`${c}:${r.id}`) || busy.has(`${c}:${r.id}`)) continue;
         const e = entities[c].get(r.id);
         if (r.deleted) delete base.seen[c][r.id];
         else if (!e) continue;
@@ -442,11 +497,15 @@ export function startSync(userId: string) {
   };
   const onVisible = () => {
     if (document.visibilityState === "hidden") serial(push);
-    else pullIfStale(watchers ? interval : 20_000);
+    else pullIfStale(watchers ? Math.min(interval, 4000) : 10_000);
   };
+  const onFocus = () => pullIfStale(4000);
+  const onOnline = () => sync();
   document.addEventListener("visibilitychange", onVisible);
+  window.addEventListener("focus", onFocus);
+  window.addEventListener("online", onOnline);
   const ticker = setInterval(() => watchers && pullIfStale(interval), 2000);
-  poke = () => pullIfStale(3000);
+  poke = () => pullIfStale(2500);
 
   lastPull = Date.now();
   sync();
@@ -461,6 +520,8 @@ export function startSync(userId: string) {
       clearInterval(ticker);
       poke = null;
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", onOnline);
       window.removeEventListener("gloss:sync-now", retry);
     },
   };

@@ -137,15 +137,42 @@ export function saveBookSettings(id: string, patch: Partial<BookSettings>) {
   window.dispatchEvent(new Event("gloss:book-settings"));
 }
 
+export const THEME_BG: Record<Exclude<Settings["theme"], "auto">, string> = {
+  paper: "#f6f3ec",
+  sepia: "#f1e6cf",
+  snow: "#fdfdfc",
+  night: "#151412",
+  ink: "#0f1319",
+};
+
 export function resolveTheme(theme: Settings["theme"]): Exclude<Settings["theme"], "auto"> {
   if (theme !== "auto") return theme;
   return typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "paper";
 }
 
+function syncThemeColorMeta(resolved: Exclude<Settings["theme"], "auto">) {
+  if (typeof document === "undefined" || typeof document.querySelectorAll !== "function" || !document.head) return;
+  const color = THEME_BG[resolved];
+  // Remove media-scoped theme-color tags from SSR viewport metadata so Safari / iPadOS
+  // browser toolbars immediately adopt the reader's active theme regardless of OS mode.
+  const existing = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+  let active = existing.find((m) => !m.media);
+  for (const m of existing) {
+    if (m !== active) m.remove();
+  }
+  if (!active) {
+    active = document.createElement("meta");
+    active.name = "theme-color";
+    document.head.appendChild(active);
+  }
+  if (active.content !== color) active.content = color;
+}
+
 export function applySettings(s: Settings) {
   s = { ...s, ...bookSettings(readingBook(window.location.pathname)) };
   const el = document.documentElement;
-  el.dataset.theme = resolveTheme(s.theme);
+  const resolved = resolveTheme(s.theme);
+  el.dataset.theme = resolved;
   el.dataset.pen = s.pen;
   el.dataset.face = s.face;
   el.dataset.align = s.align;
@@ -155,6 +182,7 @@ export function applySettings(s: Settings) {
   el.style.setProperty("--read-size", `${s.size}px`);
   el.style.setProperty("--leading", String(LEADING[s.leading]));
   el.style.setProperty("--measure-k", String(MEASURE[s.width]));
+  syncThemeColorMeta(resolved);
 }
 
 /**
@@ -204,4 +232,4 @@ export function cleanSyncedSettings(value: unknown): Partial<SyncedSettings> {
  * The same thing as applySettings, as an inline script for <head>, so the
  * first paint already has the reader's theme, pen and type. Kept in sync by hand.
  */
-export const BOOT_SCRIPT = `try{var s=JSON.parse(localStorage.getItem("${SETTINGS_KEY}")||"{}"),e=document.documentElement,t=s.theme||"auto";if(t==="auto")t=matchMedia("(prefers-color-scheme: dark)").matches?"night":"paper";e.dataset.webkit=window.nsh?"true":"false";e.dataset.theme=t;e.dataset.lang=s.uiLanguage==="zh"?"zh":"en";e.lang=e.dataset.lang;e.dataset.pen=s.pen||"vermilion";var m=/^\\/read\\/([^/]+)\\/?$/.exec(location.pathname),f=m?localStorage.getItem("${BOOK_FACE_PREFIX}"+decodeURIComponent(m[1])):null;if(${JSON.stringify(FACES.map(f => f.key))}.includes(f))s.face=f;try{if(m)Object.assign(s,(${cleanBookSettings.toString()})(JSON.parse(localStorage.getItem("${BOOK_SETTINGS_PREFIX}"+decodeURIComponent(m[1]))||"{}")))}catch(_){}e.dataset.face=s.face||"serif";e.dataset.align=s.align||"left";e.dataset.paras=s.paras||"spaced";if(s.size)e.style.setProperty("--read-size",s.size+"px");var L={tight:1.5,normal:1.64,loose:1.82},M={narrow:28,normal:32,wide:37};if(s.leading)e.style.setProperty("--leading",L[s.leading]);if(s.width)e.style.setProperty("--measure-k",M[s.width])}catch(x){}`;
+export const BOOT_SCRIPT = `try{var s=JSON.parse(localStorage.getItem("${SETTINGS_KEY}")||"{}"),e=document.documentElement,t=s.theme||"auto";if(t==="auto")t=matchMedia("(prefers-color-scheme: dark)").matches?"night":"paper";e.dataset.webkit=window.nsh?"true":"false";e.dataset.theme=t;var C=${JSON.stringify(THEME_BG)};if(C[t]&&document.querySelectorAll&&document.head){document.querySelectorAll('meta[name="theme-color"]').forEach(function(n){n.remove()});var mc=document.createElement("meta");mc.name="theme-color";mc.content=C[t];document.head.appendChild(mc)}e.dataset.lang=s.uiLanguage==="zh"?"zh":"en";e.lang=e.dataset.lang;e.dataset.pen=s.pen||"vermilion";var m=/^\\/read\\/([^/]+)\\/?$/.exec(location.pathname),f=m?localStorage.getItem("${BOOK_FACE_PREFIX}"+decodeURIComponent(m[1])):null;if(${JSON.stringify(FACES.map(f => f.key))}.includes(f))s.face=f;try{if(m)Object.assign(s,(${cleanBookSettings.toString()})(JSON.parse(localStorage.getItem("${BOOK_SETTINGS_PREFIX}"+decodeURIComponent(m[1]))||"{}")))}catch(_){}e.dataset.face=s.face||"serif";e.dataset.align=s.align||"left";e.dataset.paras=s.paras||"spaced";if(s.size)e.style.setProperty("--read-size",s.size+"px");var L={tight:1.5,normal:1.64,loose:1.82},M={narrow:28,normal:32,wide:37};if(s.leading)e.style.setProperty("--leading",L[s.leading]);if(s.width)e.style.setProperty("--measure-k",M[s.width])}catch(x){}`;

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, Eraser, Highlighter, PenTool } from "lucide-react";
+import { ChevronRight, Eraser, Highlighter, PenTool } from "lucide-react";
 import { anchorToRange } from "@/lib/anchor";
 import {
   anchorFromPoints,
@@ -352,19 +352,20 @@ export function PencilBar() {
 
   if (collapsed) {
     return (
-      <div className="pencil-bar fixed bottom-[calc(env(safe-area-inset-bottom)+94px)] right-4 z-[35] sm:right-6">
+      <div className="pencil-bar fixed right-3 top-1/2 z-[35] -translate-y-1/2 sm:right-5">
         <button
           type="button"
           onClick={() => setCollapsed(false)}
           aria-label={t("pencil.expand")}
           data-tip={t("pencil.title")}
-          className="relative grid size-11 place-items-center rounded-full border border-rule bg-raised/95 text-ink shadow-pop backdrop-blur-md transition-transform active:scale-95"
+          data-tip-side="left"
+          className="relative grid size-10 place-items-center rounded-full border border-rule bg-raised/95 text-ink shadow-pop backdrop-blur-md transition-transform active:scale-95"
         >
-          <ModeIcon size={18} strokeWidth={1.9} />
+          <ModeIcon size={17} strokeWidth={1.9} />
           {mode === "highlight" && (
             <span
               aria-hidden
-              className="absolute bottom-2 right-2 size-2 rounded-full ring-2 ring-[var(--bg-raised)]"
+              className="absolute bottom-1.5 right-1.5 size-2 rounded-full ring-2 ring-[var(--bg-raised)]"
               style={{ background: markerColor }}
             />
           )}
@@ -376,9 +377,9 @@ export function PencilBar() {
   return (
     <div
       role="toolbar"
+      aria-orientation="vertical"
       aria-label={t("pencil.title")}
-      className="pencil-bar fixed bottom-[calc(env(safe-area-inset-bottom)+94px)] left-1/2 z-[35] flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-1 rounded-[16px] border border-rule bg-raised/95 p-1 shadow-pop backdrop-blur-md"
-      style={{ animation: "rise 0.28s var(--ease-out) both" }}
+      className="pencil-bar fixed right-3 top-1/2 z-[35] flex -translate-y-1/2 flex-col items-center gap-1 rounded-[18px] border border-rule bg-raised/95 p-1.5 shadow-pop backdrop-blur-md sm:right-5"
     >
       <PencilBtn
         active={mode === "select"}
@@ -386,8 +387,7 @@ export function PencilBar() {
         tip={t("pencil.selectHint")}
         onClick={() => setMode("select")}
       >
-        <PenTool size={16} strokeWidth={1.9} aria-hidden />
-        <span className="hidden sm:inline">{t("pencil.select")}</span>
+        <PenTool size={17} strokeWidth={1.9} aria-hidden />
       </PencilBtn>
       <PencilBtn
         active={mode === "highlight"}
@@ -396,14 +396,13 @@ export function PencilBar() {
         onClick={() => setMode("highlight")}
       >
         <span className="relative inline-flex">
-          <Highlighter size={16} strokeWidth={1.9} aria-hidden />
+          <Highlighter size={17} strokeWidth={1.9} aria-hidden />
           <span
             aria-hidden
             className="absolute -bottom-[2px] -right-[2px] size-[7px] rounded-full ring-[1.5px] ring-[var(--bg-raised)]"
             style={{ background: markerColor }}
           />
         </span>
-        <span className="hidden sm:inline">{t("pencil.highlight")}</span>
       </PencilBtn>
       <PencilBtn
         active={mode === "erase"}
@@ -411,14 +410,13 @@ export function PencilBar() {
         tip={t("pencil.eraseHint")}
         onClick={() => setMode("erase")}
       >
-        <Eraser size={16} strokeWidth={1.9} aria-hidden />
-        <span className="hidden sm:inline">{t("pencil.erase")}</span>
+        <Eraser size={17} strokeWidth={1.9} aria-hidden />
       </PencilBtn>
 
       {mode === "highlight" && (
         <>
-          <span aria-hidden className="mx-0.5 h-5 w-px bg-rule" />
-          <div className="flex items-center gap-1.5 px-1.5" role="radiogroup" aria-label={t("settings.highlighter")}>
+          <span aria-hidden className="my-0.5 h-px w-6 bg-rule" />
+          <div className="flex flex-col items-center gap-1 py-0.5" role="radiogroup" aria-label={t("settings.highlighter")}>
             {MARKERS.map((m) => (
               <button
                 key={m.key}
@@ -427,11 +425,12 @@ export function PencilBar() {
                 aria-checked={marker === m.key}
                 aria-label={t("lens.highlightIn", { color: m.label })}
                 data-tip={m.label}
+                data-tip-side="left"
                 onClick={() => setSettings({ marker: m.key })}
-                className="grid size-8 place-items-center rounded-full transition-transform active:scale-90"
+                className="grid size-7 place-items-center rounded-full transition-transform active:scale-90"
               >
                 <span
-                  className={`size-4 rounded-full transition-shadow ${
+                  className={`size-3.5 rounded-full transition-shadow ${
                     marker === m.key ? "shadow-[0_0_0_2px_var(--bg-raised),0_0_0_3.5px_var(--ink)]" : ""
                   }`}
                   style={{ background: m.color }}
@@ -442,15 +441,16 @@ export function PencilBar() {
         </>
       )}
 
-      <span aria-hidden className="mx-0.5 h-5 w-px bg-rule" />
+      <span aria-hidden className="my-0.5 h-px w-6 bg-rule" />
       <button
         type="button"
         aria-label={t("pencil.collapse")}
         data-tip={t("pencil.collapse")}
+        data-tip-side="left"
         onClick={() => setCollapsed(true)}
-        className="grid size-9 place-items-center rounded-[10px] text-ink-3 transition-colors hover:bg-sunk hover:text-ink"
+        className="grid size-8 place-items-center rounded-[10px] text-ink-3 transition-colors hover:bg-sunk hover:text-ink"
       >
-        <ChevronDown size={15} />
+        <ChevronRight size={15} />
       </button>
     </div>
   );
@@ -476,8 +476,9 @@ function PencilBtn({
       aria-label={label}
       data-tip={label}
       data-tip-hint={tip}
+      data-tip-side="left"
       onClick={onClick}
-      className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-[11px] px-2.5 text-[12.5px] font-medium transition-colors ${
+      className={`grid size-9 place-items-center rounded-[11px] transition-colors ${
         active ? "bg-rubric-wash text-rubric-text" : "text-ink-2 hover:bg-sunk hover:text-ink"
       }`}
     >

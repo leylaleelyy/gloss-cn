@@ -63,12 +63,20 @@ export async function POST(req: Request) {
   const forced = thread.action === "check" && canSearch();
   const offerWebTool = !forced && body.search !== false && canSearch();
 
+  const latest = [...history].reverse().find((m) => m.role === "user")?.content;
+  const activeQuestion = latest ?? thread.question ?? "";
+  const explicitlyWantsImage =
+    /画.{0,6}图|配.{0,3}图|图解|示意图|流程图|架构图|结构图|思维导图|关系图|插图|可视化|generate.{0,12}(image|diagram|picture|illustration)|draw.{0,12}(diagram|picture|image|chart)|illustrate|visuali[sz]e/i.test(
+      activeQuestion
+    );
   const illustrateMode: IllustrateMode =
     body.illustrate === "force" || body.illustrate === "off" || body.illustrate === "auto"
       ? body.illustrate
-      : thread.action === "illustrate"
+      : thread.action === "illustrate" && history.length === 0
         ? "force"
-        : "auto";
+        : explicitlyWantsImage
+          ? "force"
+          : "auto";
   const hasImageModel = Boolean(provider.imageModel);
   const canIllustrate = () => hasImageModel && allow(`image:${clientId(req)}`, 60, 86_400_000);
   const offerImageTool = illustrateMode !== "off" && hasImageModel;
@@ -77,7 +85,6 @@ export async function POST(req: Request) {
   if (offerWebTool) offeredTools.push(WEB_TOOL);
   if (offerImageTool) offeredTools.push(ILLUSTRATE_TOOL);
 
-  const latest = [...history].reverse().find((m) => m.role === "user")?.content;
   const length = isLengthKey(body.length) ? body.length : "normal";
   const maxTokens = body.length === "long" ? 1400 : 900;
 
@@ -189,6 +196,21 @@ export async function POST(req: Request) {
             } catch {}
             controller.enqueue(send({ type: "generating_image", caption: caption || undefined }));
             if (!prompt) {
+              const drafted = await draftIllustrationPrompt({
+                doc,
+                thread,
+                question: latest ?? thread.question,
+                language: body.responseLanguage,
+                model,
+                apiKey,
+                signal: req.signal,
+              });
+              if (drafted.ok) {
+                prompt = drafted.prompt;
+                caption = caption || drafted.caption;
+              }
+            }
+            if (!prompt) {
               controller.enqueue(send({ type: "image_error", text: "未能生成有效的配图描述。" }));
               conv = [...conv, { role: "tool", tool_call_id: call.id, content: "Image prompt was empty. Explain clearly in text instead." }];
             } else if (!canIllustrate()) {
@@ -229,7 +251,9 @@ export async function POST(req: Request) {
         if (illustrateMode === "force" && !generatedImage && !req.signal.aborted) {
           if (!hasImageModel) {
             controller.enqueue(send({ type: "image_error", text: "请先在 AI 设置 → 高级设置中配置图片生成模型（Image model）。", needImageModel: true }));
-          } else if (streamedText.trim() && canIllustrate()) {
+          } else if (!canIllustrate()) {
+            controller.enqueue(send({ type: "image_error", text: "图片生成过于频繁，请稍后再试。" }));
+          } else if (streamedText.trim() || thread.quote || latest || thread.question) {
             controller.enqueue(send({ type: "generating_image" }));
             const drafted = await draftIllustrationPrompt({
               doc,

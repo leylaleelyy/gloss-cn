@@ -11,7 +11,7 @@ import { ARTICLE_QUESTIONS } from "@/lib/actions";
 import { SAMPLE_QUESTIONS } from "@/lib/samples";
 import { fetchBrief } from "@/lib/ask";
 import { indexArticle } from "@/lib/doc";
-import { fetchText } from "@/lib/sync";
+import { fetchText, watchReading } from "@/lib/sync";
 import { flushStorePersistence, loadDoc, useGlosses, useHighlights, useStore, type Anchor, type Highlight } from "@/lib/store";
 import { applySettings } from "@/lib/settings";
 import { readingScrollBehavior } from "@/lib/reading-motion";
@@ -53,6 +53,8 @@ export function Reader({ id, initial }: { id: string; initial: Article | null })
     hydrate();
     applySettings(useStore.getState().settings);
   }, [hydrate, id]);
+
+  useEffect(() => watchReading(), []);
 
   const hasArticle = Boolean(article);
   useEffect(() => {
@@ -164,15 +166,16 @@ function initialResumeBlock(article: Article, order: Map<string, number>, articl
   const st = useStore.getState();
   const glosses = st.glosses[articleId] ?? [];
   const highlights = st.highlights[articleId] ?? [];
+  const p = st.progress[articleId];
+  const validProgress = p && order.has(p.block) && p.pct < 0.98 ? p : null;
   const latestCard = [
     ...glosses.map((g) => ({ createdAt: g.createdAt, block: g.anchor?.start.b ?? g.at })),
     ...highlights.filter((h) => h.note).map((h) => ({ createdAt: h.createdAt, block: h.anchor.start.b })),
   ]
     .filter((card): card is { createdAt: number; block: string } => Boolean(card.block && order.has(card.block)))
     .sort((a, b) => b.createdAt - a.createdAt)[0];
+  if (validProgress && (!latestCard || validProgress.at >= latestCard.createdAt)) return validProgress.block;
   if (latestCard) return latestCard.block;
-  const p = st.progress[articleId];
-  if (p && order.has(p.block) && p.pct < 0.98) return p.block;
   return article.blocks[0]?.id ?? null;
 }
 
@@ -214,6 +217,10 @@ function ReaderInner({ article, knownWords }: { article: Article; knownWords?: n
 
   const glosses = useGlosses(articleId);
   const highlights = useHighlights(articleId);
+  const remoteProgress = useStore((s) => s.progress[articleId]);
+  const userScrolledRef = useRef(false);
+  const suppressProgressUntilRef = useRef(0);
+  const lastProgressAtRef = useRef<number>(useStore.getState().progress[articleId]?.at ?? 0);
   const activeGloss = useStore((s) => s.activeGloss);
   const hoverGloss = useStore((s) => s.hoverGloss);
   const activeHighlight = useStore((s) => s.activeHighlight);
@@ -296,7 +303,8 @@ function ReaderInner({ article, knownWords }: { article: Article; knownWords?: n
 
   /* ---------------- navigation ---------------- */
 
-  const jumpToBlock = useCallback((blockId: string, opts?: { flash?: boolean; remember?: boolean }) => {
+  const jumpToBlock = useCallback((blockId: string, opts?: { flash?: boolean; remember?: boolean; silentProgress?: boolean }) => {
+    if (opts?.silentProgress) suppressProgressUntilRef.current = Date.now() + 900;
     const idx = ix.order.get(blockId);
     const outsideWindow = windowed && idx !== undefined && (idx < winRef.current.start || idx >= winRef.current.end);
     let el = blockEl(blockId);
@@ -474,9 +482,13 @@ function ReaderInner({ article, knownWords }: { article: Article; knownWords?: n
     const save = () => {
       if (saveT) clearTimeout(saveT);
       saveT = null;
-      if (pendingProgress) { setProgress(articleId, pendingProgress); pendingProgress = null; }
+      if (pendingProgress) {
+        lastProgressAtRef.current = pendingProgress.at;
+        setProgress(articleId, pendingProgress);
+        pendingProgress = null;
+      }
     };
-    const measure = () => {
+    const measure = (recordProgress: boolean) => {
       raf = 0;
       const line = window.innerHeight * 0.32;
       // Focus mode keeps the whole screen in full ink and lets a paragraph recede once it is
@@ -508,7 +520,10 @@ function ReaderInner({ article, knownWords }: { article: Article; knownWords?: n
         setCurrent(id);
         if (useStore.getState().focusMode && id) setUI({ cursor: id });
       }
-      if (id) {
+      // Only record reading progress on genuine user scroll, never on passive mount/layout
+      // or during programmatic resume jumps (otherwise opening a book resets synced progress to 0%).
+      if (recordProgress && id && Date.now() >= suppressProgressUntilRef.current) {
+        userScrolledRef.current = true;
         const atEnd = winRef.current.end >= article.blocks.length && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 40;
         const atStart = winRef.current.start === 0 && window.scrollY < 160;
         const pct = atStart ? 0 : atEnd ? 1 : ((ix.order.get(id) ?? 0) + 1) / article.blocks.length;
@@ -517,25 +532,28 @@ function ReaderInner({ article, knownWords }: { article: Article; knownWords?: n
         saveT = setTimeout(save, 800);
       }
     };
-    const on = () => {
-      if (!raf) raf = requestAnimationFrame(measure);
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(() => measure(true));
+    };
+    const onResize = () => {
+      if (!raf) raf = requestAnimationFrame(() => measure(false));
     };
     const flush = () => {
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
-      // Cleanup may run after navigation has detached the article: use the last measured position then.
-      if (articleEl.isConnected) measure();
+      // Only measure before saving if the reader actually scrolled in this session.
+      if (userScrolledRef.current && articleEl.isConnected) measure(true);
       save(); flushStorePersistence();
     };
     const onHidden = () => { if (document.visibilityState === 'hidden') flush(); };
-    measure();
-    window.addEventListener("scroll", on, { passive: true });
-    window.addEventListener("resize", on);
+    measure(false);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onResize);
     window.addEventListener('pagehide', flush);
     document.addEventListener('visibilitychange', onHidden);
     return () => {
-      window.removeEventListener("scroll", on);
-      window.removeEventListener("resize", on);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onResize);
       window.removeEventListener('pagehide', flush);
       document.removeEventListener('visibilitychange', onHidden);
       if (raf) cancelAnimationFrame(raf);
@@ -553,34 +571,36 @@ function ReaderInner({ article, knownWords }: { article: Article; knownWords?: n
     const sourceBlock = new URLSearchParams(window.location.search).get("block");
     if (sourceBlock && ix.order.has(sourceBlock)) {
       const url = new URL(window.location.href); url.searchParams.delete("block"); window.history.replaceState(null, "", url.pathname + url.search + url.hash);
-      jumpToBlock(sourceBlock, { flash: false }); return;
+      jumpToBlock(sourceBlock, { flash: false, silentProgress: true }); return;
     }
     const hlId = new URLSearchParams(window.location.search).get("hl");
     const hl = hlId ? (useStore.getState().highlights[articleId] ?? []).find((h) => h.id === hlId) : undefined;
     if (hlId) window.history.replaceState(null, "", window.location.pathname);
     if (hl) {
-      jumpToBlock(hl.anchor.start.b, { flash: false });
+      jumpToBlock(hl.anchor.start.b, { flash: false, silentProgress: true });
       setUI({ activeHighlight: hl.id });
       return;
     }
-    // The newest card is the most likely place a returning reader wants to be.
+    const p = useStore.getState().progress[articleId];
+    if (p) lastProgressAtRef.current = Math.max(lastProgressAtRef.current, p.at);
+    const validProgress = p && ix.order.has(p.block) && p.pct < 0.98 ? p : null;
+    // Resume to whichever is newer: the latest reading position or the newest card.
     const latestCard = [
       ...glosses.map((g) => ({ createdAt: g.createdAt, block: g.anchor?.start.b ?? g.at })),
       ...highlights.filter((h) => h.note).map((h) => ({ createdAt: h.createdAt, block: h.anchor.start.b })),
     ]
       .filter((card): card is { createdAt: number; block: string } => Boolean(card.block && ix.order.has(card.block)))
       .sort((a, b) => b.createdAt - a.createdAt)[0];
-    if (latestCard) {
-      jumpToBlock(latestCard.block, { flash: false });
+    if (latestCard && (!validProgress || latestCard.createdAt > validProgress.at)) {
+      jumpToBlock(latestCard.block, { flash: false, silentProgress: true });
       const n = ix.numbers.get(latestCard.block);
       if (n) setTimeout(() => setToast((toast) => toast ?? { kind: "latest", n }), 3000);
       return;
     }
 
-    const p = useStore.getState().progress[articleId];
-    const n = p ? ix.numbers.get(p.block) : undefined;
-    if (p && n && n > 2 && p.pct < 0.98) {
-      jumpToBlock(p.block, { flash: false });
+    const n = validProgress ? ix.numbers.get(validProgress.block) : undefined;
+    if (validProgress && n && n > 2) {
+      jumpToBlock(validProgress.block, { flash: false, silentProgress: true });
       setToast({ kind: "resume", n });
     } else {
       try {
@@ -590,6 +610,20 @@ function ReaderInner({ article, knownWords }: { article: Article; knownWords?: n
       } catch {}
     }
   }, [hydrated, articleEl, articleId, ix, jumpToBlock, setUI, glosses, highlights]);
+
+  // If newer synced reading progress arrives from another device before the reader scrolls here,
+  // jump cleanly to the synced position without stamping a new local timestamp back.
+  useEffect(() => {
+    if (!hydrated || !articleEl || !resumed.current || !remoteProgress) return;
+    if (remoteProgress.at <= lastProgressAtRef.current) return;
+    lastProgressAtRef.current = remoteProgress.at;
+    if (userScrolledRef.current) return;
+    if (!ix.order.has(remoteProgress.block) || remoteProgress.pct >= 0.98) return;
+    if (remoteProgress.block === currentRef.current) return;
+    jumpToBlock(remoteProgress.block, { flash: false, silentProgress: true });
+    const n = ix.numbers.get(remoteProgress.block);
+    if (n && n > 2) setToast({ kind: "resume", n });
+  }, [hydrated, articleEl, remoteProgress, ix, jumpToBlock]);
 
   useEffect(() => {
     if (!toast) return;
@@ -1014,7 +1048,7 @@ function ReaderInner({ article, knownWords }: { article: Article; knownWords?: n
 
 const EMPTY: Mark[] = [];
 
-/** Under 1080px there is no margin, so the active gloss rises as a sheet. */
+/** Under 960px (or portrait tablets) there is no margin, so the active gloss rises as a sheet. */
 function GlossSheet() {
   const { ix } = useReader();
   const { t } = useI18n();
@@ -1022,23 +1056,105 @@ function GlossSheet() {
   const active = useStore((s) => s.activeGloss);
   const notebookOpen = useStore((s) => s.notebookOpen);
   const setUI = useStore((s) => s.setUI);
+  const [dragY, setDragY] = useState(0);
+  const dragStartRef = useRef<{ id: number; y: number; moved: boolean } | null>(null);
+  const suppressClickRef = useRef(false);
   const g = glosses.find((x) => x.id === active);
+  const close = () => {
+    setDragY(0);
+    setUI({ activeGloss: null });
+  };
+
+  useEffect(() => {
+    setDragY(0);
+    dragStartRef.current = null;
+    suppressClickRef.current = false;
+  }, [active]);
+
   if (!g || notebookOpen) return null;
   return (
-    <div
-      className="sheet scroll-thin fixed inset-x-0 bottom-0 z-[52] mx-auto max-h-[64dvh] max-w-[680px] overflow-y-auto rounded-t-[20px] border border-b-0 border-rule bg-raised pb-[max(12px,env(safe-area-inset-bottom))] shadow-pop"
-      style={{ animation: "sheet-up 0.38s var(--ease-out)" }}
-    >
-      <div className="sticky top-0 z-10 flex items-center justify-center bg-raised/95 pb-1 pt-2.5 backdrop-blur">
-        <span className="h-1 w-9 rounded-full bg-rule-strong" aria-hidden />
-        <button type="button" aria-label={t("reader.close")} onClick={() => setUI({ activeGloss: null })} className="absolute right-3 top-2 grid size-8 place-items-center rounded-lg text-ink-3 hover:bg-sunk">
-          <X size={16} />
-        </button>
+    <>
+      <div
+        aria-hidden
+        onClick={close}
+        className="sheet-backdrop fixed inset-0 z-[51] bg-ink/15 transition-opacity"
+        style={{ animation: "fade 0.2s var(--ease-out)" }}
+      />
+      <div
+        className="sheet scroll-thin fixed inset-x-0 bottom-0 z-[52] mx-auto max-h-[68dvh] max-w-[680px] overflow-y-auto rounded-t-[20px] border border-b-0 border-rule bg-raised pb-[max(12px,env(safe-area-inset-bottom))] shadow-pop"
+        style={{
+          animation: dragY ? "none" : "sheet-up 0.34s var(--ease-out)",
+          transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
+          transition: dragStartRef.current ? "none" : "transform 0.2s var(--ease-out)",
+        }}
+      >
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label={t("gloss.collapseAria")}
+          onClick={() => {
+            if (suppressClickRef.current) {
+              suppressClickRef.current = false;
+              return;
+            }
+            close();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " " || e.key === "Escape") {
+              e.preventDefault();
+              close();
+            }
+          }}
+          onPointerDown={(e) => {
+            if ((e.target as HTMLElement).closest("button")) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            dragStartRef.current = { id: e.pointerId, y: e.clientY, moved: false };
+          }}
+          onPointerMove={(e) => {
+            const d = dragStartRef.current;
+            if (!d || d.id !== e.pointerId) return;
+            const dy = Math.max(0, e.clientY - d.y);
+            if (dy > 6) d.moved = true;
+            setDragY(dy);
+          }}
+          onPointerUp={(e) => {
+            const d = dragStartRef.current;
+            if (!d || d.id !== e.pointerId) return;
+            const dy = e.clientY - d.y;
+            dragStartRef.current = null;
+            if (d.moved) {
+              suppressClickRef.current = true;
+              if (dy > 44) close();
+              else setDragY(0);
+            } else {
+              suppressClickRef.current = true;
+              close();
+            }
+          }}
+          onPointerCancel={() => {
+            dragStartRef.current = null;
+            setDragY(0);
+          }}
+          className="sheet-handle sticky top-0 z-10 flex min-h-[40px] cursor-pointer touch-none items-center justify-center bg-raised/95 px-12 pb-1.5 pt-2.5 backdrop-blur transition-colors hover:bg-sunk/40 active:bg-sunk/60"
+        >
+          <span className="h-1.5 w-11 rounded-full bg-rule-strong" aria-hidden />
+          <button
+            type="button"
+            aria-label={t("reader.close")}
+            onClick={(e) => {
+              e.stopPropagation();
+              close();
+            }}
+            className="absolute right-2.5 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-lg text-ink-3 hover:bg-sunk hover:text-ink"
+          >
+            <X size={16} />
+          </button>
+        </div>
+        <div className="px-3">
+          <GlossCard gloss={g} variant="sheet" active hover={false} entering={false} onActivate={() => {}} />
+        </div>
       </div>
-      <div className="px-3">
-        <GlossCard gloss={g} variant="sheet" active hover={false} entering={false} onActivate={() => {}} />
-      </div>
-    </div>
+    </>
   );
 }
 

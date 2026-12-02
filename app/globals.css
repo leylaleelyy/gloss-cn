@@ -19,10 +19,11 @@
   --rule-strong: #d3cab8;
   --hl: rgb(242 196 56 / 0.46);
   --hl-strong: rgb(242 196 56 / 0.7);
-  --lens-bg: #1d1b18;
-  --lens-fg: #f3efe6;
-  --lens-mute: #9a9285;
-  --lens-hover: #34312c;
+  --lens-bg: #fcfaf6;
+  --lens-fg: #1d1b18;
+  --lens-mute: #6f685d;
+  --lens-hover: #ede8dd;
+  --lens-border: #d8d0c0;
   --shadow-pop: 0 1px 1px rgb(40 30 20 / 0.04), 0 14px 36px -14px rgb(40 30 20 / 0.3), 0 3px 8px -3px rgb(40 30 20 / 0.1);
   --shadow-card: 0 1px 1px rgb(40 30 20 / 0.03), 0 10px 26px -16px rgb(40 30 20 / 0.24);
   --bg-pill: #fffdf9;
@@ -45,10 +46,11 @@
   --rule-strong: #d1bd96;
   --hl: rgb(236 186 50 / 0.42);
   --hl-strong: rgb(236 186 50 / 0.66);
-  --lens-bg: #2e2418;
-  --lens-fg: #f4ead6;
-  --lens-mute: #a8957a;
-  --lens-hover: #463a2a;
+  --lens-bg: #faf1df;
+  --lens-fg: #33281b;
+  --lens-mute: #7a664b;
+  --lens-hover: #eadbc0;
+  --lens-border: #d5c29d;
   --bg-pill: #fbf5e8;
   --grain-opacity: 0.06;
 }
@@ -65,10 +67,11 @@
   --rule-strong: #d7d7d3;
   --hl: rgb(250 210 60 / 0.42);
   --hl-strong: rgb(250 210 60 / 0.66);
-  --lens-bg: #141518;
-  --lens-fg: #f5f5f4;
-  --lens-mute: #8e9096;
-  --lens-hover: #2c2e33;
+  --lens-bg: #ffffff;
+  --lens-fg: #141518;
+  --lens-mute: #6b6e76;
+  --lens-hover: #f0f0ee;
+  --lens-border: #dcdcd8;
   --bg-pill: #ffffff;
   --shadow-pop: 0 1px 1px rgb(15 20 30 / 0.04), 0 14px 36px -14px rgb(15 20 30 / 0.22), 0 3px 8px -3px rgb(15 20 30 / 0.08);
   --shadow-card: 0 1px 1px rgb(15 20 30 / 0.03), 0 10px 26px -16px rgb(15 20 30 / 0.18);
@@ -91,10 +94,11 @@
   --hl-a: 24%;
   --hl-a-strong: 38%;
   --key-a: 19%;
-  --lens-bg: #ece6d9;
-  --lens-fg: #191714;
-  --lens-mute: #7d766a;
-  --lens-hover: #d6cfbf;
+  --lens-bg: #25221d;
+  --lens-fg: #ece6d9;
+  --lens-mute: #a39b8c;
+  --lens-hover: #332f29;
+  --lens-border: #3d3830;
   --bg-pill: #34312b;
   --shadow-pop: 0 1px 1px rgb(0 0 0 / 0.3), 0 18px 44px -14px rgb(0 0 0 / 0.65), 0 3px 8px -3px rgb(0 0 0 / 0.4);
   --shadow-card: 0 1px 1px rgb(0 0 0 / 0.25), 0 12px 30px -16px rgb(0 0 0 / 0.6);
@@ -120,10 +124,11 @@
   --hl-a: 24%;
   --hl-a-strong: 38%;
   --key-a: 19%;
-  --lens-bg: #e3e8f0;
-  --lens-fg: #10141a;
-  --lens-mute: #6c7685;
-  --lens-hover: #c9d0db;
+  --lens-bg: #18202c;
+  --lens-fg: #e3e8f0;
+  --lens-mute: #929eae;
+  --lens-hover: #242f40;
+  --lens-border: #2e3b4f;
   --bg-pill: #2c3441;
   --shadow-pop: 0 1px 1px rgb(0 0 0 / 0.35), 0 18px 44px -14px rgb(0 0 0 / 0.7), 0 3px 8px -3px rgb(0 0 0 / 0.45);
   --shadow-card: 0 1px 1px rgb(0 0 0 / 0.3), 0 12px 30px -16px rgb(0 0 0 / 0.65);
@@ -1722,7 +1727,8 @@ a.desk-tile:focus-visible {
   letter-spacing: 0.005em;
   background: var(--lens-bg);
   color: var(--lens-fg);
-  box-shadow: 0 8px 22px -8px rgb(0 0 0 / 0.38), 0 1px 2px rgb(0 0 0 / 0.14), inset 0 0 0 0.5px rgb(255 255 255 / 0.06);
+  border: 1px solid var(--lens-border);
+  box-shadow: 0 8px 22px -8px rgb(0 0 0 / 0.28), 0 1px 2px rgb(0 0 0 / 0.1);
   transform-origin: 50% 100%;
 }
 
@@ -2208,8 +2214,11 @@ html[data-desktop="true"] .no-scrollbar::-webkit-scrollbar { display: none; }
   /* Avoid expensive paragraph-wide pretty line breaking during touch reflow. */
   .prose-read .blk-text { text-wrap: wrap; }
   button, a, [role="button"] { touch-action: manipulation; }
-  .reader-grid [class*="backdrop-blur"], header[class*="backdrop-blur"] {
+  header[class*="backdrop-blur"] {
     -webkit-backdrop-filter: none; backdrop-filter: none; background-color: var(--bg);
+  }
+  .reader-grid [class*="backdrop-blur"], .pencil-bar, .pencil-bar [class*="backdrop-blur"] {
+    -webkit-backdrop-filter: none; backdrop-filter: none; background-color: var(--bg-raised);
   }
 }
 .word-wise-toggle[aria-pressed="true"] { color: var(--rubric); background: var(--bg-sunk); }
@@ -2411,16 +2420,14 @@ html[data-desktop="true"] .no-scrollbar::-webkit-scrollbar { display: none; }
   outline-offset: -1px;
 }
 .pencil-bar {
-  transition: opacity 0.2s var(--ease-out), transform 0.25s var(--ease-out);
+  transition: opacity 0.2s var(--ease-out), transform 0.25s var(--ease-out), background-color 0.3s var(--ease-out), border-color 0.3s var(--ease-out);
 }
 html[data-lens-docked] .pencil-bar,
-html[data-composer-focused="true"] .pencil-bar {
+html[data-composer-focused="true"] .pencil-bar,
+.nb-open .pencil-bar {
   opacity: 0;
   pointer-events: none;
-}
-html[data-pencil-bar="open"] .reader-toast,
-html[data-pencil-bar="open"] .reading-return {
-  bottom: calc(env(safe-area-inset-bottom) + 152px);
+  transform: translateY(-50%) translateX(12px);
 }
 html[data-pencil="true"] .prose-read {
   touch-action: pan-y;
