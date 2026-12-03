@@ -53,7 +53,7 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: "auto",
   pen: "vermilion",
   face: "serif",
-  size: 20,
+  size: 22,
   leading: "normal",
   width: "normal",
   align: "left",

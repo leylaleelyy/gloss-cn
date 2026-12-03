@@ -183,7 +183,7 @@
   --mk-pink: #f084ac;
   --hl-a: 46%;
   --hl-a-strong: 70%;
-  --read-size: 20px;
+  --read-size: 22px;
   --leading: 1.64;
   --measure-k: 32;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -2217,7 +2217,7 @@ html[data-desktop="true"] .no-scrollbar::-webkit-scrollbar { display: none; }
   header[class*="backdrop-blur"] {
     -webkit-backdrop-filter: none; backdrop-filter: none; background-color: var(--bg);
   }
-  .reader-grid [class*="backdrop-blur"], .pencil-bar, .pencil-bar [class*="backdrop-blur"], .sheet [class*="backdrop-blur"] {
+  .reader-grid [class*="backdrop-blur"], .pencil-bar[class*="backdrop-blur"], .pencil-bar [class*="backdrop-blur"], .sheet [class*="backdrop-blur"] {
     -webkit-backdrop-filter: none; backdrop-filter: none; background-color: var(--bg-raised);
   }
 }

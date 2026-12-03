@@ -195,6 +195,28 @@ try {
   assert.notEqual(themeCheck.sepia.lensBg, themeCheck.paper.lensBg, "Sepia & Paper lens toolbars have distinct theme tones");
   assert.notEqual(themeCheck.sepia.pencilBg, themeCheck.night.pencilBg, "PencilBar adapts immediately to theme");
 
+  // Collapsing PencilBar renders a clean circular button without a square backdrop box on touch screens.
+  await evaluate(`document.querySelector('.pencil-bar button[aria-label="Minimize Pencil toolbar"]').click()`);
+  await until(`document.documentElement.dataset.pencilBar === 'mini'`);
+  const miniBox = await evaluate(`(() => {
+    const wrap = document.querySelector('.pencil-bar');
+    const btn = wrap?.querySelector('button');
+    const ws = getComputedStyle(wrap);
+    const bs = getComputedStyle(btn);
+    return {
+      wrapBg: ws.backgroundColor,
+      wrapRadius: parseFloat(ws.borderTopLeftRadius),
+      btnRadius: parseFloat(bs.borderTopLeftRadius),
+      w: Math.round(btn.getBoundingClientRect().width),
+      h: Math.round(btn.getBoundingClientRect().height),
+    };
+  })()`);
+  assert.equal(miniBox.wrapBg, "rgba(0, 0, 0, 0)", "Collapsed Pencil wrapper must not paint a square background box");
+  assert.ok(miniBox.btnRadius >= 20 && miniBox.wrapRadius >= 20, `Collapsed Pencil button must be circular, got ${JSON.stringify(miniBox)}`);
+  assert.equal(miniBox.w, miniBox.h, "Collapsed Pencil button must be a perfect circle");
+  await evaluate(`document.querySelector('.pencil-bar button').click()`);
+  await until(`document.documentElement.dataset.pencilBar === 'open'`);
+
   // Focusing Composer hides PencilBar so keyboard docking never collides with it.
   await evaluate(`document.querySelector('.composer input').focus()`);
   await until(`document.documentElement.dataset.composerFocused === 'true'`);
@@ -206,7 +228,7 @@ try {
   const strokeCoords = await evaluate(`(() => {
     const p = Array.from(document.querySelectorAll('.prose-read .blk[data-type="p"] .blk-text')).find(el => {
       const r = el.getBoundingClientRect();
-      return r.top > 140 && r.bottom < 700 && el.textContent.length > 60;
+      return r.top > 120 && r.top < 620 && el.textContent.length > 60;
     });
     const r = p.getBoundingClientRect();
     return { x1: r.left + 12, y1: r.top + 14, x2: r.left + Math.min(260, r.width - 12), y2: r.top + 14 };

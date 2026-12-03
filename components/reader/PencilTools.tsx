@@ -352,7 +352,7 @@ export function PencilBar() {
 
   if (collapsed) {
     return (
-      <div className="pencil-bar fixed right-3 top-1/2 z-[35] -translate-y-1/2 sm:right-5">
+      <div key="mini" className="pencil-bar fixed right-3 top-1/2 z-[35] -translate-y-1/2 rounded-full sm:right-5">
         <button
           type="button"
           onClick={() => setCollapsed(false)}
@@ -376,6 +376,7 @@ export function PencilBar() {
 
   return (
     <div
+      key="open"
       role="toolbar"
       aria-orientation="vertical"
       aria-label={t("pencil.title")}

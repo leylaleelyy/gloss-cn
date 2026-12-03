@@ -12,7 +12,7 @@ assert.equal(bookSettings("b").size,17);
 assert.deepEqual(bookSettings("c"),{});
 localStorage.setItem("gloss:book-face:legacy","arphic");
 assert.equal(bookSettings("legacy").face,"arphic");
-for (const [id,face,size] of [["a","huiwen",26],["b","dyslexie",17],["c","serif",20]]) {
+for (const [id,face,size] of [["a","huiwen",26],["b","dyslexie",17],["c","serif",DEFAULT_SETTINGS.size]]) {
   window.location.pathname="/read/"+id;
   applySettings(DEFAULT_SETTINGS);
   assert.equal(document.documentElement.dataset.face,face);
